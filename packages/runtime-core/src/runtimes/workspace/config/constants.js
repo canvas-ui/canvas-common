@@ -72,6 +72,7 @@ const WORKSPACE_DIRECTORIES = {
     var: 'var', // Unix sockets + runtime state
     varHooks: 'var/hooks', // hook/rule run log (runs.jsonl)
     varTmp: 'var/tmp', // scratch space for hook scripts (CANVAS_WORK_DIR)
+    varLog: 'var/log', // transaction log (transactions.jsonl)
 };
 
 // `home` layout equivalent of WORKSPACE_DIRECTORIES: the same set of dirs,

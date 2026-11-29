@@ -128,6 +128,8 @@ export async function createWorkspaceHost({ root, name, ownerId = null, inferd =
         const { deviceId, name, platform, type } = claims.device;
         request.client = { deviceId, deviceName: name, deviceOs: platform, deviceType: type, registeredDevice: true };
       }
+      // A member the hub vouches for; the owner arrives without a principal.
+      if (ours && claims.principal?.email) request.principalEmail = claims.principal.email;
       if (ours && claims.binding) {
         request.resourceToken = claims.binding;
         if (claims.binding.type === 'workspace') {

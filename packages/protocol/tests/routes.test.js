@@ -60,6 +60,8 @@ test('hooks: hookPath stays raw (hierarchical, server splat-routed)', () => {
     assert.equal(routes.workspaces.hook('ws1', 'on-insert/run.js'), '/workspaces/ws1/hooks/on-insert/run.js');
     assert.equal(routes.workspaces.hookRuns('ws1'), '/workspaces/ws1/hooks/runs');
     assert.equal(routes.workspaces.hookReplay('ws1', 'r42'), '/workspaces/ws1/hooks/runs/r42/replay');
+    assert.equal(routes.workspaces.hooksSettings('ws1'), '/workspaces/ws1/hooks/settings');
+    assert.equal(routes.workspaces.transactions('ws1'), '/workspaces/ws1/transactions');
 });
 
 test('contexts, agents, roles', () => {

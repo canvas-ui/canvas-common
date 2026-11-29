@@ -8,6 +8,7 @@ import { mcpAlias } from '../../mcp/index.js';
 import workspaceTreeRoutes from './tree.js';
 import { requireWorkspaceRead, requireWorkspaceWrite as _requireWorkspaceWrite, requireWorkspaceAdmin } from '../../middleware/workspace-acl.js';
 import { enforceAgentBinding } from '../../middleware/agent-acl.js';
+import { enterRequestActor } from '../../../runtimes/workspace/runtime/actor.js';
 import { validateUser } from '../../auth/strategies.js';
 import { resolveWorkspaceAddress } from '../../middleware/address-resolver.js';
 import { requiredPermission } from '../../../runtimes/workspace/security/access.js';
@@ -69,6 +70,9 @@ export default async function workspaceRoutes(fastify, _options) {
       throw error;
     }
   });
+
+  // Lets the transaction log name the caller of a write without every route passing it down.
+  fastify.addHook('onRequest', enterRequestActor);
 
   // Agent-token binding clamp — applies to every workspace subroute (documents,
   // tree, blobs, ...): workspace lock, method permission, base-path clamp.
@@ -170,6 +174,10 @@ export default async function workspaceRoutes(fastify, _options) {
   });
   fastify.register(import('./scripts.js'), {
     prefix: '/:id/scripts',
+    onRequest: [resolveWorkspaceAddress]
+  });
+  fastify.register(import('./transactions.js'), {
+    prefix: '/:id/transactions',
     onRequest: [resolveWorkspaceAddress]
   });
   fastify.register(import('./devices.js'), {

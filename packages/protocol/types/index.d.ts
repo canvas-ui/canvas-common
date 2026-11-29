@@ -70,6 +70,8 @@ export declare namespace routes {
         hookReplay(id: string, runId: string): string;
         hooksExplain(id: string): string;
         hooksBackfill(id: string): string;
+        hooksSettings(id: string): string;
+        transactions(id: string): string;
     };
     const contexts: {
         collection(): string;

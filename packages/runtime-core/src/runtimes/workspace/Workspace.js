@@ -39,6 +39,7 @@ import WorkspaceCacheMaintenance from './storage/WorkspaceCacheMaintenance.js';
 import WorkspaceDbMaintenance from './db/WorkspaceDbMaintenance.js';
 import WorkspaceBackups from './storage/WorkspaceBackups.js';
 import HookService from './services/hooks/index.js';
+import TransactionLog from './services/transactions/index.js';
 import { getCaptureConfig, saveCaptureConfig, checkCaptureService, capturePage } from './services/capture.js';
 import WorkspaceDotfiles from './services/dotfile/index.js';
 
@@ -83,6 +84,7 @@ class Workspace extends EventEmitter {
     get cacheMaintenance() { return this.#runtime.cacheMaintenance; }
     get dbMaintenance() { return this.#runtime.dbMaintenance; }
     get hooks() { return this.#runtime.hooks; }
+    get transactions() { return this.#runtime.transactions; }
     get dotfiles() { return this.#runtime.dotfiles; }
     get devices() { return this.#runtime.devices; }
     get uploads() {
@@ -156,6 +158,7 @@ class Workspace extends EventEmitter {
         this.#runtime.devices = new WorkspaceDevices(this);
         // `host` carries hub capabilities (agents, messaging) to hooks.
         this.#runtime.hooks = new HookService({ workspace: this, host: options.host });
+        this.#runtime.transactions = new TransactionLog({ workspace: this });
     }
     get status() { return this.#runtime.state.status; }
     get runtimeDiagnostics() { return this.#runtime.operations.snapshot(); }
@@ -262,6 +265,8 @@ class Workspace extends EventEmitter {
                 // Every synapsd write shares one lock, so a 2 ms paste can wait
                 // seconds behind ingest/embedding work. Name the holders when it
                 // does (CANVAS_SLOW_WRITE_MS, default 1000).
+                // Every committed document write, for the transaction log.
+                onJournal: (entry) => this.#runtime.transactions.record(entry),
                 slowWriteMs: Number(process.env.CANVAS_SLOW_WRITE_MS) || 1000,
                 onSlowWrite: (report) => this.#runtime.state.logger.warn({ workspaceId: this.id, ...report }, report.pending
                     ? 'Synapsd write still pending' : 'Slow synapsd write completed'),
@@ -275,6 +280,7 @@ class Workspace extends EventEmitter {
             await this.#runtime.operations.run('start.backends-tree', () => this.#runtime.trees.ensureBackendsTree());
             stage('inference.register');
             this.#bindRuntimeEvents();
+            this.#runtime.transactions.start();
             this.#runtime.inference.registerInferd();
             // Resume interrupted embedding: the inferd queue is in-memory, so a
             // restart mid-ingest strands docs in the durable bitmap ledger until
@@ -360,7 +366,11 @@ class Workspace extends EventEmitter {
             await this.#runtime.contacts.stopContactExtraction();
             if (this.#runtime.state.db) {
                 this.#unbindRuntimeEvents();
+                // Queued entries name documents by id: write them while the database can still be read.
+                this.#runtime.transactions.stop();
+                await this.#runtime.transactions.flush();
                 await this.#runtime.state.db.shutdown();
+                await this.#runtime.transactions.flush();
                 this.#runtime.state.db = null;
                 this.#runtime.state.trashOperations = null;
             }
@@ -497,6 +507,9 @@ class Workspace extends EventEmitter {
     get rolesPath() { return this.#runtime.config.rolesPath; }
     get varPath() { return this.#runtime.config.varPath; }
     get varHooksPath() { return this.#runtime.config.varHooksPath; }
+    get varLogPath() { return this.#runtime.config.varLogPath; }
+    get automationSettings() { return this.#runtime.config.automationSettings; }
+    setAutomationSettings(...args) { return this.#runtime.operations.run('config.setAutomationSettings', () => this.#runtime.config.setAutomationSettings(...args)); }
     get tmpPath() { return this.#runtime.config.tmpPath; }
     get internalPaths() { return this.#runtime.config.internalPaths; }
     isDataBackendEnabled(...args) { return this.#runtime.operations.run('config.isDataBackendEnabled', () => this.#runtime.config.isDataBackendEnabled(...args)); }

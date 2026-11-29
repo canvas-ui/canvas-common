@@ -4,6 +4,7 @@ import path from 'path';
 import { promises as fs } from 'fs';
 import ResponseObject from '../../ResponseObject.js';
 import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
+import { requireAutomation } from '../../middleware/automation-acl.js';
 
 /**
  * Workspace scripts management — the `git/scripts/` sibling of the hooks
@@ -68,7 +69,7 @@ async function commitScripts(fastify, request, message) {
 
 export default async function workspaceScriptsRoutes(fastify) {
   fastify.get('/', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     try {
       const basePath = scriptsRoot(request.workspace);
@@ -84,7 +85,7 @@ export default async function workspaceScriptsRoutes(fastify) {
   });
 
   fastify.get('/*', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     try {
       const result = validateScriptPath(request.params['*']);
@@ -105,7 +106,7 @@ export default async function workspaceScriptsRoutes(fastify) {
   });
 
   fastify.put('/*', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('write')],
     schema: {
       body: {
         type: 'object',
@@ -141,7 +142,7 @@ export default async function workspaceScriptsRoutes(fastify) {
   });
 
   fastify.delete('/*', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('write')],
   }, async (request, reply) => {
     try {
       const result = validateScriptPath(request.params['*']);

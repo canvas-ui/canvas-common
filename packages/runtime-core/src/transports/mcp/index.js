@@ -35,7 +35,9 @@ Saving: document_add creates and files in one call; document_link files an exist
 
 Storage: backend_list shows where a workspace keeps and syncs its data (folders, S3, drives, mail accounts), backend_usage_get how much space one takes.
 
-Everything else (adding or changing backends, shares, rules, tokens, sync) is reachable with api_route_list and api_request.`;
+History: transaction_list shows what came into a workspace and what was changed, filed or deleted, by whom and where.
+
+Everything else (adding or changing backends, shares, rules, tokens, sync) is reachable with api_route_list and api_request. Rules, hooks and scripts (…/hooks, …/scripts) answer an agent token only as far as the workspace allows (GET …/hooks/settings shows yourAccess); actions waiting for approval are confirmed by the user, never by an agent.`;
 
 const apiTools = [
     {

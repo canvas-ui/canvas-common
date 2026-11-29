@@ -98,7 +98,11 @@ export function makeWorkspacesApi(c) {
             runs: (id, params = {}) => c.get(ws.hookRuns(id), { params }),
             explain: (id, body) => c.post(ws.hooksExplain(id), body),
             backfill: (id, body) => c.post(ws.hooksBackfill(id), body),
-            replay: (id, runId) => c.post(ws.hookReplay(id, runId))
-        }
+            replay: (id, runId) => c.post(ws.hookReplay(id, runId)),
+            settings: (id) => c.get(ws.hooksSettings(id)),
+            setSettings: (id, settings) => c.put(ws.hooksSettings(id), settings)
+        },
+        /** Transaction log, newest first: `{ entries, nextBefore }`. */
+        transactions: (id, params = {}) => c.get(ws.transactions(id), { params })
     };
 }

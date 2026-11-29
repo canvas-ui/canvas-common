@@ -4,6 +4,7 @@ import GitRepositories from '../../../runtimes/workspace/services/git/GitReposit
 import WorkspaceGitRepo from '../../../runtimes/workspace/services/git/WorkspaceGitRepo.js';
 import { parseBasicAuth } from '../../lib/basic-auth.js';
 import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
+import { requireAutomation } from '../../middleware/automation-acl.js';
 
 /**
  * Git HTTP backend for named repositories (Git/<repo>/.git on disk).
@@ -87,7 +88,11 @@ export default async function workspaceGitRoutes(fastify) {
     fastify.route({
       method: service === 'info/refs' ? 'GET' : 'POST',
       url: `/:repo/${service}`,
-      onRequest: [convertBasicAuthToBearer, fastify.authenticate, service === 'git-receive-pack' ? requireWorkspaceWrite() : requireWorkspaceRead()],
+      onRequest: [convertBasicAuthToBearer, fastify.authenticate, service === 'git-receive-pack' ? requireWorkspaceWrite() : requireWorkspaceRead(),
+        // The internal repository holds hooks, rules and scripts: a push deploys them.
+        async (request, reply) => {
+          if (request.params.repo === 'internal') return requireAutomation(service === 'git-receive-pack' ? 'write' : 'read')(request, reply);
+        }],
       bodyLimit: 67108864,
       handler: (request, reply) => handle(request, reply, service),
     });

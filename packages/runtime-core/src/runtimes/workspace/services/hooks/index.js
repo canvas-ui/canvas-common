@@ -1024,6 +1024,11 @@ class HookService extends EventEmitter {
         };
     }
 
+    /** Message the workspace owner (same channels as a hook's `notify`). Never throws. */
+    notifyOwner(message, options = {}) {
+        return this.#buildNotifyHelper(this.#workspace)(message, options);
+    }
+
     // Deliver a message to the workspace owner over a bound channel
     // (Slack/WhatsApp/console). Returns null instead of throwing so a hook
     // keeps running when no channel is configured.

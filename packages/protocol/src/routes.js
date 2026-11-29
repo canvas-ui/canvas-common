@@ -78,7 +78,9 @@ export const workspaces = {
     hookRuns: (id) => `/workspaces/${id}/hooks/runs`,
     hookReplay: (id, runId) => `/workspaces/${id}/hooks/runs/${runId}/replay`,
     hooksExplain: (id) => `/workspaces/${id}/hooks/explain`,
-    hooksBackfill: (id) => `/workspaces/${id}/hooks/backfill`
+    hooksBackfill: (id) => `/workspaces/${id}/hooks/backfill`,
+    hooksSettings: (id) => `/workspaces/${id}/hooks/settings`,
+    transactions: (id) => `/workspaces/${id}/transactions`
 };
 
 export const contexts = {

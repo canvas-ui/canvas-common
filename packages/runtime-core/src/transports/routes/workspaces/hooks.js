@@ -7,7 +7,9 @@ import path from 'path';
 import crypto from 'crypto';
 import { promises as fs } from 'fs';
 import ResponseObject from '../../ResponseObject.js';
-import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
+import { requireWorkspaceRead, requireWorkspaceWrite, requireWorkspaceAdmin } from '../../middleware/workspace-acl.js';
+import { requireAutomation, rejectAgentDecisions, automationDenial, agentAutomationLevel } from '../../middleware/automation-acl.js';
+import { AGENT_ACCESS_LEVELS, reviewAgentRuleFile, rulesBlockingAgentDelete } from '../../../runtimes/workspace/security/automation-access.js';
 import { HOOK_EVENTS, HOOK_ACTIONS, CLASSIFIER_SURFACE, HOOK_CONTEXT_API, generateHookSkeleton } from '../../../runtimes/workspace/services/hooks/meta.js';
 import { resolveRuleFiles, loadRuleFile, explainRule } from '../../../runtimes/workspace/services/hooks/rules.js';
 import { resolveHookFiles } from '../../../runtimes/workspace/services/hooks/files.js';
@@ -122,7 +124,7 @@ async function commitHooks(fastify, request, message) {
 
 export default async function workspaceHooksRoutes(fastify) {
   fastify.get('/', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     try {
       await fs.mkdir(request.workspace.hooksPath, { recursive: true });
@@ -142,7 +144,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // Hook authoring metadata for clients (event catalog, actions, classifier
   // surface) — the create-hook wizard is a thin client of this + /generate.
   fastify.get('/meta', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     // Schemas actually present in THIS workspace (schema feature bitmaps),
     // with live document counts — so pickers offer what the DB really holds
@@ -166,7 +168,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // Generate an editable hook skeleton from event + actions and write it into
   // git/hooks (Create > select event > select actions > edit skeleton).
   fastify.post('/generate', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('write')],
     schema: {
       body: {
         type: 'object',
@@ -214,7 +216,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // Run log: per-execution records (hook files + rules) from
   // {WORKSPACE_ROOT}/var/hooks/runs.jsonl, newest first.
   fastify.get('/runs', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
     schema: {
       querystring: {
         type: 'object',
@@ -249,7 +251,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // One run in full: the record plus its execution trace (what the agent was
   // asked and answered, where a store/download landed, why an action skipped).
   fastify.get('/runs/:runId', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
     schema: { params: { type: 'object', required: ['runId'], properties: { runId: { type: 'string' } } } },
   }, async (request, reply) => {
     try {
@@ -275,7 +277,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // Pending actions: approval-gated automation waiting for review. List,
   // detail, and decisions (approve — optionally amended — or decline).
   fastify.get('/pending', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
     schema: {
       querystring: {
         type: 'object',
@@ -307,7 +309,7 @@ export default async function workspaceHooksRoutes(fastify) {
   });
 
   fastify.get('/pending/:actionId', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     try {
       const store = request.workspace.hooks.pending;
@@ -331,7 +333,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // are actionId strings. Per-entry outcomes — one bad id never blocks the
   // rest of a bulk approve.
   fastify.post('/pending/decisions', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), rejectAgentDecisions],
     schema: {
       body: {
         type: 'object',
@@ -396,7 +398,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // One decision for every pending action. It runs in the background: the
   // answer is its progress record, which GET returns until the next one starts.
   fastify.post('/pending/decisions/all', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), rejectAgentDecisions],
     schema: {
       body: {
         type: 'object',
@@ -422,7 +424,7 @@ export default async function workspaceHooksRoutes(fastify) {
   });
 
   fastify.get('/pending/decisions/all', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     const response = new ResponseObject().found(request.workspace.hooks.bulkDecision, 'Bulk decision progress');
     return reply.code(response.statusCode).send(response.getResponse());
@@ -433,7 +435,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // evaluate against `paths` from the body when given (simulating a landing);
   // otherwise against the document's live tree placements.
   fastify.post('/explain', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
     schema: {
       body: {
         type: 'object',
@@ -510,7 +512,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // documents, one run each); this endpoint is deliberately single-shot.
   // Writes the hook makes carry origin:'manual' and are cascade-guarded.
   fastify.post('/run', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('write')],
     schema: {
       body: {
         type: 'object',
@@ -565,7 +567,11 @@ export default async function workspaceHooksRoutes(fastify) {
   // tree-qualified ones like 'backends:/github/x' — evaluate against where
   // the document is filed right now.
   fastify.post('/backfill', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    // A dry run only evaluates matchers, so the read level is enough for it.
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('read')],
+    preHandler: async (request, reply) => {
+      if (request.body?.dryRun !== true) return requireAutomation('write')(request, reply);
+    },
     schema: {
       body: {
         type: 'object',
@@ -596,7 +602,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // Whole-rule runs: the workspace walks every matching document itself, so
   // a run does not depend on the client that started it. Poll for progress.
   fastify.post('/backfill/jobs', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('write')],
     schema: {
       body: {
         type: 'object',
@@ -617,7 +623,7 @@ export default async function workspaceHooksRoutes(fastify) {
   });
 
   fastify.get('/backfill/jobs', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     const jobs = request.workspace.hooks.backfillJobs.list();
     const response = new ResponseObject().found(jobs, 'Backfill jobs retrieved', 200, jobs.length);
@@ -626,7 +632,7 @@ export default async function workspaceHooksRoutes(fastify) {
 
   // Ends between documents; job.finished reports `cancelled`.
   fastify.delete('/backfill/jobs/:jobId', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('write')],
   }, async (request, reply) => {
     const job = request.workspace.hooks.backfillJobs.cancel(request.params.jobId);
     const response = job ? new ResponseObject().found(job, 'Backfill job cancelling') : new ResponseObject().notFound('Backfill job not found');
@@ -634,7 +640,7 @@ export default async function workspaceHooksRoutes(fastify) {
   });
 
   fastify.get('/backfill/jobs/:jobId', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     const job = request.workspace.hooks.backfillJobs.get(request.params.jobId);
     const response = job ? new ResponseObject().found(job, 'Backfill job retrieved') : new ResponseObject().notFound('Backfill job not found');
@@ -645,7 +651,7 @@ export default async function workspaceHooksRoutes(fastify) {
   // (fresh eventId, origin:'replay', causedBy = the original eventId) and
   // re-run the recorded handler.
   fastify.post('/runs/:runId/replay', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('write')],
   }, async (request, reply) => {
     try {
       const hookService = request.workspace.hooks;
@@ -705,13 +711,45 @@ export default async function workspaceHooksRoutes(fastify) {
     }
   });
 
+  // Who besides users may work with this workspace's automation. Readable by
+  // anyone with read access (an agent learns its own level here); only a user
+  // with admin rights changes it, never a token bound to a resource.
+  fastify.get('/settings', {
+    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+  }, async (request, reply) => {
+    const agentLevel = agentAutomationLevel(request);
+    const response = new ResponseObject().found({
+      ...request.workspace.automationSettings,
+      agentAccessLevels: AGENT_ACCESS_LEVELS,
+      ...(agentLevel ? { yourAccess: agentLevel } : {}),
+    }, 'Automation settings retrieved');
+    return reply.code(response.statusCode).send(response.getResponse());
+  });
+
+  fastify.put('/settings', {
+    onRequest: [fastify.authenticate, requireWorkspaceAdmin()],
+    schema: {
+      body: {
+        type: 'object', required: ['agentAccess'], additionalProperties: false,
+        properties: { agentAccess: { type: 'string', enum: [...AGENT_ACCESS_LEVELS] } },
+      },
+    },
+  }, async (request, reply) => {
+    if (request.resourceToken) {
+      const response = new ResponseObject().forbidden('Automation settings are changed by a user, not by a token bound to a workspace or agent');
+      return reply.code(response.statusCode).send(response.getResponse());
+    }
+    const response = new ResponseObject().updated(request.workspace.setAutomationSettings(request.body), 'Automation settings updated');
+    return reply.code(response.statusCode).send(response.getResponse());
+  });
+
   // Empty rules.json body for workspaces that haven't saved any rules yet.
   // Returned virtually on GET so the UI can open Rules without a 404 toast;
   // the file is only written when something is actually saved (PUT).
   const EMPTY_RULES_JSON = `${JSON.stringify({ $schema: 'canvas.hook-rules/v1', rules: [] }, null, 2)}\n`;
 
   fastify.get('/*', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     try {
       const result = validateHookPath(request.params['*']);
@@ -747,7 +785,7 @@ export default async function workspaceHooksRoutes(fastify) {
   });
 
   fastify.put('/*', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('propose')],
     schema: {
       body: {
         type: 'object',
@@ -766,20 +804,47 @@ export default async function workspaceHooksRoutes(fastify) {
       }
 
       const filePath = path.join(request.workspace.hooksPath, result.path);
-      await fs.mkdir(path.dirname(filePath), { recursive: true });
       const content = request.body?.content || '';
       let stored = content;
+      let proposed = [];
+      const agentLevel = agentAutomationLevel(request);
       if (isRuleFile(result.path)) {
-        try { stored = transformRuleFile(content, request.workspace, 'encode'); }
-        catch (error) {
-          const response = new ResponseObject().badRequest(error.message);
+        try {
+          stored = transformRuleFile(content, request.workspace, 'encode');
+          if (agentLevel) {
+            // An active rule file is live the moment it is saved; a disabled
+            // or example file is not, so only the former is level-checked.
+            const previous = await fs.readFile(filePath, 'utf-8').catch(() => null);
+            ({ content: stored, proposed } = reviewAgentRuleFile({
+              level: agentLevel, previous, next: stored, agent: request.resourceToken.agentName || request.resourceToken.agentId,
+            }));
+          }
+        } catch (error) {
+          const response = error.statusCode === 403 ? new ResponseObject().forbidden(error.message) : new ResponseObject().badRequest(error.message);
+          return reply.code(response.statusCode).send(response.getResponse());
+        }
+      } else {
+        // JS hooks and lib modules run inside the workspace process.
+        const denial = automationDenial(request, 'write');
+        if (denial) {
+          const response = new ResponseObject().forbidden(`${denial}. At the "propose" level an agent can only save rule files (rules.json, rules/{name}.json)`);
           return reply.code(response.statusCode).send(response.getResponse());
         }
       }
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
       await fs.writeFile(filePath, stored, 'utf-8');
       await commitHooks(fastify, request, `Update hook ${result.path}`);
+      if (proposed.length) {
+        const agent = request.resourceToken.agentName || request.resourceToken.agentId;
+        request.workspace.hooks.notifyOwner?.(`Agent ${agent} proposed ${proposed.length === 1 ? 'a rule' : `${proposed.length} rules`} in ${request.workspace.name}: ${proposed.join(', ')}. Review and enable under Automation › Rules.`);
+      }
 
-      const response = new ResponseObject().success({ path: result.path }, 'Workspace hook saved successfully');
+      const response = new ResponseObject().success(
+        { path: result.path, ...(agentLevel ? { proposed } : {}) },
+        proposed.length
+          ? `Saved. ${proposed.length} rule(s) are proposals: stored with "enabled": false until a user enables them (${proposed.join(', ')})`
+          : 'Workspace hook saved successfully',
+      );
       return reply.code(response.statusCode).send(response.getResponse());
     } catch (error) {
       request.log.error(error);
@@ -789,7 +854,7 @@ export default async function workspaceHooksRoutes(fastify) {
   });
 
   fastify.delete('/*', {
-    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('propose')],
   }, async (request, reply) => {
     try {
       const result = validateHookPath(request.params['*']);
@@ -798,7 +863,20 @@ export default async function workspaceHooksRoutes(fastify) {
         return reply.code(response.statusCode).send(response.getResponse());
       }
 
-      await fs.unlink(path.join(request.workspace.hooksPath, result.path));
+      const filePath = path.join(request.workspace.hooksPath, result.path);
+      const agentLevel = agentAutomationLevel(request);
+      if (agentLevel) {
+        let denial = isRuleFile(result.path) ? null : automationDenial(request, 'write');
+        if (!denial && isRuleFile(result.path)) {
+          const blocking = rulesBlockingAgentDelete(await fs.readFile(filePath, 'utf-8'), agentLevel);
+          if (blocking.length) denial = `An agent cannot delete this file: it holds rules that are active or require user approval (${blocking.join(', ')})`;
+        }
+        if (denial) {
+          const response = new ResponseObject().forbidden(denial);
+          return reply.code(response.statusCode).send(response.getResponse());
+        }
+      }
+      await fs.unlink(filePath);
       await commitHooks(fastify, request, `Delete hook ${result.path}`);
       const response = new ResponseObject().deleted({ path: result.path }, 'Workspace hook deleted successfully');
       return reply.code(response.statusCode).send(response.getResponse());

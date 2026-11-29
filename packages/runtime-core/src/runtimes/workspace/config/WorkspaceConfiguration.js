@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { containsSecrets, protectionError, writePrivateJson, redactSecrets } from '../security/WorkspaceCrypto.js';
 import path from 'path';
+import { AGENT_ACCESS_LEVELS, normalizeAgentAccess } from '../security/automation-access.js';
 
 import { WorkspaceStoredIndex } from '../storage/WorkspaceStoredIndex.js';
 import { normalizeRemovalPolicy } from '../storage/removal-policy.js';
@@ -344,6 +345,27 @@ export default class WorkspaceConfiguration {
     /** Hook/rule run + pending-action logs (runs.jsonl, pending.jsonl). */
     get varHooksPath() {
         return this.#resolveDir('varHooks');
+    }
+
+    /** Transaction log (transactions.jsonl and its rotated generations). */
+    get varLogPath() {
+        return this.#resolveDir('varLog');
+    }
+
+    /** Who besides users may work with hooks, rules and scripts (`hooks` in workspace.json). */
+    get automationSettings() {
+        const hooks = this.#runtime.state.configStore.get('hooks') || {};
+        return { agentAccess: normalizeAgentAccess(hooks.agentAccess) };
+    }
+
+    setAutomationSettings(patch = {}) {
+        if (!AGENT_ACCESS_LEVELS.includes(patch.agentAccess)) {
+            throw Object.assign(new Error(`agentAccess must be one of: ${AGENT_ACCESS_LEVELS.join(', ')}`), { statusCode: 400 });
+        }
+        const hooks = { ...(this.#runtime.state.configStore.get('hooks') || {}), agentAccess: patch.agentAccess };
+        this.#runtime.state.configStore.set('hooks', hooks);
+        this.#workspace.emit('automationSettings.changed', { workspaceId: this.#workspace.id, settings: this.#workspace.automationSettings });
+        return this.#workspace.automationSettings;
     }
 
     /**

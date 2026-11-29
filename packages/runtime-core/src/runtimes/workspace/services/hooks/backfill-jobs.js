@@ -99,10 +99,13 @@ export default class BackfillJobs {
                 const message = actions.find((action) => action.status === 'error')?.error || error || 'unknown error';
                 repeated = { error: message, count: repeated.error === message ? repeated.count + 1 : 1 };
                 if (repeated.count >= SAME_FAILURE_LIMIT) throw new Error(`Stopped: ${SAME_FAILURE_LIMIT} documents in a row failed with "${message}"`);
-            } else if (status !== 'skipped') repeated = { error: null, count: 0 };
-            else if (status === 'skipped') { /* the rule does not apply to this document */ }
-            else if (actions.some((action) => action.status === 'skipped')) job.skipped++;
-            else job.applied++;
+            } else if (status !== 'skipped') {
+                // A skipped run means the rule does not apply to this document:
+                // it counts as neither applied nor as the end of a failure streak.
+                repeated = { error: null, count: 0 };
+                if (actions.some((action) => action.status === 'skipped')) job.skipped++;
+                else job.applied++;
+            }
             if (Date.now() - lastEvent >= PROGRESS_EVERY_MS) {
                 lastEvent = Date.now();
                 this.#emit('job.progress', job);
