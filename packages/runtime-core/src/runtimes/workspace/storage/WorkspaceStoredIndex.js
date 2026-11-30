@@ -369,7 +369,7 @@ export class WorkspaceStoredIndex {
     reconcileRemovedLocations(...args) { return this.#runtime.projection.reconcileRemovedLocations(...args); }
     gcOrphanedDocuments(...args) { return this.#runtime.projection.gcOrphanedDocuments(...args); }
     resolve(...args) { return this.#runtime.content.resolve(...args); }
-    static THUMBNAIL_SIZES = [128, 256, 512, 1024];
+    static THUMBNAIL_SIZES = [128, 256, 512, 1024, 2048];
     getThumbnail(...args) { return this.#runtime.thumbnails.getThumbnail(...args); }
     static PDF_THUMBNAIL_MAX_BYTES = 50 * 1024 * 1024;
     static PDF_THUMBNAIL_TIMEOUT_MS = 20_000;
