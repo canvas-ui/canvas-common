@@ -224,6 +224,7 @@ export default async function workspaceHooksRoutes(fastify) {
           limit: { type: 'integer', minimum: 1, maximum: 500 },
           handler: { type: 'string' },
           event: { type: 'string' },
+          eventId: { type: 'string', description: 'Runs started by this event: the causedBy of a transaction log entry.' },
           failed: { type: 'boolean' },
         },
       },
@@ -235,8 +236,8 @@ export default async function workspaceHooksRoutes(fastify) {
         const response = new ResponseObject().serverError('Hook service unavailable');
         return reply.code(response.statusCode).send(response.getResponse());
       }
-      const { limit, handler, event, failed } = request.query || {};
-      const runs = (await runLog.query({ limit, handler, event, failed }))
+      const { limit, handler, event, eventId, failed } = request.query || {};
+      const runs = (await runLog.query({ limit, handler, event, eventId, failed }))
         // The list is a table; the trace is per-run detail (GET /runs/:runId).
         .map(({ trace, ...rest }) => ({ ...rest, ...(Array.isArray(trace) ? { traceLines: trace.length } : {}) }));
       const response = new ResponseObject().found(runs, 'Workspace hook runs retrieved successfully', 200, runs.length);
