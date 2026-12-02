@@ -104,35 +104,6 @@ export default async function workspaceLifecycleRoutes(fastify, _options) {
     }
   });
 
-  // Get workspace stats (SynapsD database statistics)
-  fastify.get('/stats', {
-    onRequest: [fastify.authenticate, requireWorkspaceRead()],
-    schema: {
-      params: {
-        type: 'object',
-        required: ['id'],
-        properties: {
-          id: { type: 'string' }
-        }
-      }
-    }
-  }, async (request, reply) => {
-    try {
-      const workspace = request.workspace;
-      if (!workspace.isActive) {
-        const responseObject = new ResponseObject().workspaceNotActive();
-        return reply.code(responseObject.statusCode).send(responseObject.getResponse());
-      }
-      const stats = await workspace.getStats();
-      const responseObject = new ResponseObject().found(stats, 'Workspace stats retrieved successfully');
-      return reply.code(responseObject.statusCode).send(responseObject.getResponse());
-    } catch (error) {
-      fastify.log.error(error);
-      const responseObject = new ResponseObject().serverError('Failed to get workspace stats');
-      return reply.code(responseObject.statusCode).send(responseObject.getResponse());
-    }
-  });
-
   // On-demand on-disk size of the whole workspace root with a per-top-level
   // directory breakdown (db, data, home, cache, …). Potentially slow on large
   // workspaces (full tree walk), hence user-triggered — the export/sync

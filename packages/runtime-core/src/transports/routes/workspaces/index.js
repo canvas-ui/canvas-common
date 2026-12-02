@@ -248,13 +248,31 @@ export default async function workspaceRoutes(fastify, _options) {
     prefix: '/:id/timelines',
     onRequest: [resolveWorkspaceAddress]
   });
+  // What a caller needs to pick a workspace; the configuration stays with GET /:id.
+  const SUMMARY_FIELDS = ['id', 'name', 'label', 'description', 'type', 'origin', 'status', 'statusMessage', 'lastStopReason', 'isShared', 'sharedVia', 'ownerEmail'];
+  function workspaceSummary(workspace) {
+    const summary = Object.fromEntries(SUMMARY_FIELDS.filter(key => workspace[key] != null && workspace[key] !== '').map(key => [key, workspace[key]]));
+    if (workspace.protection && workspace.protection.mode !== 'none') summary.protection = { mode: workspace.protection.mode, secretsUnlocked: workspace.protection.secretsUnlocked };
+    if (workspace.remote?.url) summary.remote = workspace.remote.url;
+    return summary;
+  }
+
   // List all workspaces
   fastify.get('/', {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'workspace_list',
-      description: 'List the workspaces this token can use, with name, id and status. Start here: every other workspace, document and tree tool takes a workspace name or id. A workspace whose status is not "active" must be started with workspace_start before its documents and trees can be read.',
+      description: 'List the workspaces this token can use, with name, id, label, description and status. Start here: every other workspace, document and tree tool takes a workspace name or id. A workspace whose status is not "active" must be started with workspace_start before its documents and trees can be read. workspace_get returns the full configuration of one.',
+      fixed: { view: 'summary' },
     } },
+    schema: {
+      querystring: {
+        type: 'object',
+        properties: {
+          view: { type: 'string', enum: ['full', 'summary'], description: 'full (default) returns each workspace\'s configuration; summary returns identity, status and sharing only.' },
+        },
+      },
+    },
   }, async (request, reply) => {
 
     try {
@@ -264,7 +282,8 @@ export default async function workspaceRoutes(fastify, _options) {
         return reply.code(response.statusCode).send(response.getResponse());
       }
 
-      const workspaces = await fastify.workspaceManager.listWorkspaces(request.user.id);
+      const listed = await fastify.workspaceManager.listWorkspaces(request.user.id);
+      const workspaces = request.query.view === 'summary' ? listed.map(workspaceSummary) : listed;
 
       // Return consistent ResponseObject format
       const response = new ResponseObject();

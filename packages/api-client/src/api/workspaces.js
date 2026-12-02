@@ -15,7 +15,6 @@ export function makeWorkspacesApi(c) {
         start: (id, options = {}) => c.post(ws.start(id), options),
         stop: (id) => c.post(ws.stop(id)),
         status: (id) => c.get(ws.status(id)),
-        stats: (id) => c.get(ws.stats(id)),
         tree: (id) => c.get(ws.tree(id)),
         trees: (id) => c.get(ws.trees(id)),
         // Remove a path from a tree. `purge` only takes effect inside the

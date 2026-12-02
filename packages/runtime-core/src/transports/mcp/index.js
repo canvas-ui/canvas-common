@@ -8,6 +8,12 @@ import { publicBaseUrl } from '../lib/public-url.js';
 export const mcpResource = request => `${publicBaseUrl(request)}${endpoint}`;
 export const mcpResourceMetadataUrl = request => `${publicBaseUrl(request)}/.well-known/oauth-protected-resource${endpoint}`;
 const prefix = '/rest/v2';
+// Binary answers: images up to the model image limit travel as image content,
+// other bytes as base64 text only while they fit a tool result.
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const BINARY_MAX_BYTES = 64 * 1024;
+const formatBytes = bytes => bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 const passHeaders = ['content-type', 'accept', 'range', 'if-match', 'if-none-match', 'upload-offset', 'x-canvas-mtime'];
 const pattern = url => new RegExp(`^${url.split(/(:\w+|\*)/).map(part => part === '*' ? '.*' : part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')}/?$`);
 
@@ -41,7 +47,9 @@ Storage: backend_list shows where a workspace keeps and syncs its data (folders,
 
 History: transaction_list shows what came into a workspace and what was changed, filed or deleted, by whom and where.
 
-Everything else (adding or changing backends, shares, rules, tokens, sync) is reachable with api_route_list and api_request. Rules, hooks and scripts (…/hooks, …/scripts) answer an agent token only as far as the workspace allows (GET …/hooks/settings shows yourAccess); actions waiting for approval are confirmed by the user, never by an agent.`;
+Automation: hook_list and hook_get show the rules and hook scripts, hook_run_list and hook_run_get what they did, hook_explain why a rule did or did not act on a document. They answer an agent token only as far as the workspace allows (GET …/hooks/settings shows yourAccess); actions waiting for approval are confirmed by the user, never by an agent.
+
+Everything else (adding or changing backends, shares, rules, tokens, sync) is reachable with api_route_list and api_request.`;
 
 const apiTools = [
     {
@@ -54,7 +62,7 @@ const apiTools = [
     },
     {
         name: 'api_request',
-        description: 'Call a REST route from api_route_list with your token. Prefer a named tool when one exists. Returns statusCode, headers and body (bodyBase64 for binary responses).',
+        description: 'Call a REST route from api_route_list with your token. Prefer a named tool when one exists. Returns statusCode, headers and body. Binary answers come back as image content (PNG, JPEG, GIF, WebP up to 5 MiB) or as bodyBase64 up to 64 KiB; larger ones are refused with a download URL.',
         inputSchema: { type: 'object', additionalProperties: false, required: ['method', 'path'], properties: {
             method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
             path: { type: 'string', description: 'Path as listed by api_route_list with its :parameters filled in and URL-encoded, e.g. /workspaces/universe/pins.' },
@@ -143,7 +151,24 @@ export function installMcp(app) {
             headers: Object.fromEntries(passHeaders.filter(name => typeof headers?.[name] === 'string').map(name => [name, headers[name]])), withHeaders: true };
     }
 
-    async function dispatch(message, authorization) {
+    // A binary REST answer as tool content, or an error that says where to fetch it.
+    function binaryResult(response, request, baseUrl) {
+        const type = String(response.headers['content-type'] || 'application/octet-stream');
+        const mimeType = type.split(';')[0].trim().toLowerCase();
+        const bytes = response.rawPayload;
+        const meta = { statusCode: response.statusCode, contentType: type, size: bytes.length };
+        if (response.statusCode < 400 && IMAGE_TYPES.has(mimeType) && bytes.length <= IMAGE_MAX_BYTES) {
+            return { structuredContent: meta, isError: false, content: [{ type: 'text', text: JSON.stringify(meta) }, { type: 'image', data: bytes.toString('base64'), mimeType }] };
+        }
+        if (bytes.length > BINARY_MAX_BYTES) {
+            const limit = IMAGE_TYPES.has(mimeType) ? IMAGE_MAX_BYTES : BINARY_MAX_BYTES;
+            return { isError: true, content: [{ type: 'text', text: `The response is ${formatBytes(bytes.length)} of ${mimeType}, over the ${formatBytes(limit)} a tool result carries. Download it with your bearer token from ${baseUrl}${request.url}` }] };
+        }
+        const payload = { ...meta, bodyBase64: bytes.toString('base64') };
+        return { structuredContent: payload, isError: response.statusCode >= 400, content: [{ type: 'text', text: JSON.stringify(payload) }] };
+    }
+
+    async function dispatch(message, authorization, baseUrl) {
         const { id, method, params } = message;
         const result = value => complete(id, value);
         if (method === 'server/discover') return result({ supportedVersions: [PROTOCOL_VERSION], capabilities: { tools: {} }, instructions, ttlMs: 0, cacheScope: 'private' });
@@ -163,8 +188,13 @@ export function installMcp(app) {
         try {
             const response = await app.inject({ method: request.method, url: request.url, headers: { authorization, ...request.headers, ...bridgeHeaders() }, payload: request.body });
             const type = String(response.headers['content-type'] || '');
+            if (!type.includes('json') && !type.startsWith('text/') && response.rawPayload.length) {
+                const binary = binaryResult(response, request, baseUrl);
+                if (request.withHeaders && binary.structuredContent) binary.structuredContent.headers = response.headers;
+                return result(binary);
+            }
             const payload = { statusCode: response.statusCode, ...(request.withHeaders ? { headers: response.headers } : {}),
-                ...(type.includes('json') ? { body: response.json() } : type.startsWith('text/') ? { body: response.body } : { contentType: type, bodyBase64: response.rawPayload.toString('base64') }) };
+                body: type.includes('json') ? response.json() : response.body };
             return structured(payload, response.statusCode >= 400);
         } catch {
             return result({ isError: true, content: [{ type: 'text', text: 'Request execution failed' }] });
@@ -200,7 +230,7 @@ export function installMcp(app) {
         instance.post(endpoint, async (request, reply) => {
             const failure = validateRequest(request.body, request.headers);
             if (failure) return reply.code(failure.status).send(failure.body);
-            const response = await dispatch(request.body, request.headers.authorization);
+            const response = await dispatch(request.body, request.headers.authorization, publicBaseUrl(request));
             return reply.code(response.error?.code === -32601 ? 404 : response.error ? 400 : 200).send(response);
         });
         instance.route({ method: ['GET', 'DELETE'], url: endpoint, handler: async (_request, reply) => reply.code(405).header('Allow', 'POST').send() });

@@ -40,7 +40,6 @@ export const workspaces = {
     start: (id) => `/workspaces/${id}/start`,
     stop: (id) => `/workspaces/${id}/stop`,
     status: (id) => `/workspaces/${id}/status`,
-    stats: (id) => `/workspaces/${id}/stats`,
     tree: (id) => `/workspaces/${id}/tree`,
     trees: (id) => `/workspaces/${id}/trees`,
     treePath: (id, treeName, path) => `/workspaces/${id}/trees/${encodeURIComponent(treeName)}/path${treePathSegment(path)}`,

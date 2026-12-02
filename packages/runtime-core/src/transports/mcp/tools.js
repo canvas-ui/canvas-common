@@ -19,6 +19,8 @@ function objectSchema(schema) {
  * `declaration.args` renames one. `args`, `only` and `required` refer to a
  * path parameter as it is written in the URL (`:id`, `*`) and to query and
  * body fields by name. `source` records where each argument goes back to.
+ * `fixed` sets query parameters the tool always sends and does not offer as
+ * arguments (a compact view for models, say).
  */
 export function buildTool(route, declaration, getSchema, { alias = false } = {}) {
     const where = `${route.method} ${route.url}`;
@@ -52,8 +54,12 @@ export function buildTool(route, declaration, getSchema, { alias = false } = {})
     for (const key of pathParams) add(key === '*' ? key : `:${key}`, key, 'path', { type: 'string' }, true);
 
     const query = route.schema?.querystring ? schemas.$defs.query : null;
+    const fixed = declaration.fixed || {};
+    for (const key of Object.keys(fixed)) {
+        if (!query?.properties?.[key]) fail(`fixed "${key}" is not a query parameter of this route`);
+    }
     for (const [key, schema] of Object.entries(query?.properties || {})) {
-        if (exposed(key)) add(key, key, 'query', schema, demanded(query, key));
+        if (exposed(key) && !Object.hasOwn(fixed, key)) add(key, key, 'query', schema, demanded(query, key));
     }
 
     let wholeBody = null;
@@ -86,6 +92,7 @@ export function buildTool(route, declaration, getSchema, { alias = false } = {})
         pathArgs: Object.entries(source).filter(([, entry]) => entry.from === 'path').map(([name]) => name),
         sendsBody: Boolean(route.schema?.body) && BODY_METHODS.has(route.method),
         wholeBody,
+        fixed,
         tool: { name: declaration.name, description, inputSchema },
     };
 }
@@ -104,7 +111,7 @@ export function toolRequest(tool, args) {
     const entry = tool.variants.find(variant => variant.pathArgs.every(name => args[name] !== undefined && args[name] !== null));
 
     const path = {};
-    const query = new URLSearchParams();
+    const query = new URLSearchParams(Object.entries(entry.fixed || {}).map(([key, value]) => [key, String(value)]));
     let body = entry.sendsBody && !entry.wholeBody ? {} : undefined;
     for (const [name, { from, key, whole }] of Object.entries(entry.source)) {
         const value = args[name];

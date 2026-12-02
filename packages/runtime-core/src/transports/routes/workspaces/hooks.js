@@ -7,6 +7,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { promises as fs } from 'fs';
 import ResponseObject from '../../ResponseObject.js';
+import * as arg from '../../mcp/args.js';
 import { requireWorkspaceRead, requireWorkspaceWrite, requireWorkspaceAdmin } from '../../middleware/workspace-acl.js';
 import { requireAutomation, rejectAgentDecisions, automationDenial, agentAutomationLevel } from '../../middleware/automation-acl.js';
 import { AGENT_ACCESS_LEVELS, reviewAgentRuleFile, rulesBlockingAgentDelete } from '../../../runtimes/workspace/security/automation-access.js';
@@ -125,6 +126,11 @@ async function commitHooks(fastify, request, message) {
 export default async function workspaceHooksRoutes(fastify) {
   fastify.get('/', {
     onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
+    config: { mcp: {
+      name: 'hook_list',
+      description: 'List the automation files of a workspace: rule files (rules.json and rules/*.json, declarative rules) and hook scripts. Read one with hook_get; see what ran with hook_run_list.',
+      args: { ...arg.workspace },
+    } },
   }, async (request, reply) => {
     try {
       await fs.mkdir(request.workspace.hooksPath, { recursive: true });
@@ -217,15 +223,21 @@ export default async function workspaceHooksRoutes(fastify) {
   // {WORKSPACE_ROOT}/var/hooks/runs.jsonl, newest first.
   fastify.get('/runs', {
     onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
+    config: { mcp: {
+      name: 'hook_run_list',
+      description: 'List automation runs (rules and hook scripts), newest first: handler, event, documents, status, error and per-action results. Filter by rule (handler), by the document it ran on (documentId) or to failures. hook_run_get returns one run with its execution trace; hook_explain says why a rule did or did not match a document.',
+      args: { ...arg.workspace },
+    } },
     schema: {
       querystring: {
         type: 'object',
         properties: {
-          limit: { type: 'integer', minimum: 1, maximum: 500 },
-          handler: { type: 'string' },
-          event: { type: 'string' },
+          limit: { type: 'integer', minimum: 1, maximum: 500, description: 'At most this many runs (default 50).' },
+          handler: { type: 'string', description: 'Rule id or hook file path; a part of one matches too.' },
+          event: { type: 'string', description: 'Event name, e.g. document.inserted.' },
           eventId: { type: 'string', description: 'Runs started by this event: the causedBy of a transaction log entry.' },
-          failed: { type: 'boolean' },
+          documentId: { type: 'integer', minimum: 1, description: 'Runs that handled this document.' },
+          failed: { type: 'boolean', description: 'Only runs that failed.' },
         },
       },
     },
@@ -236,8 +248,8 @@ export default async function workspaceHooksRoutes(fastify) {
         const response = new ResponseObject().serverError('Hook service unavailable');
         return reply.code(response.statusCode).send(response.getResponse());
       }
-      const { limit, handler, event, eventId, failed } = request.query || {};
-      const runs = (await runLog.query({ limit, handler, event, eventId, failed }))
+      const { limit, handler, event, eventId, documentId, failed } = request.query || {};
+      const runs = (await runLog.query({ limit, handler, event, eventId, documentId, failed }))
         // The list is a table; the trace is per-run detail (GET /runs/:runId).
         .map(({ trace, ...rest }) => ({ ...rest, ...(Array.isArray(trace) ? { traceLines: trace.length } : {}) }));
       const response = new ResponseObject().found(runs, 'Workspace hook runs retrieved successfully', 200, runs.length);
@@ -253,6 +265,11 @@ export default async function workspaceHooksRoutes(fastify) {
   // asked and answered, where a store/download landed, why an action skipped).
   fastify.get('/runs/:runId', {
     onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
+    config: { mcp: {
+      name: 'hook_run_get',
+      description: 'Get one automation run with its execution trace: what each action did, where a store or download landed, why an action was skipped, and the error of a failed run.',
+      args: { ...arg.workspace, ':runId': { description: 'runId from hook_run_list.' } },
+    } },
     schema: { params: { type: 'object', required: ['runId'], properties: { runId: { type: 'string' } } } },
   }, async (request, reply) => {
     try {
@@ -437,14 +454,19 @@ export default async function workspaceHooksRoutes(fastify) {
   // otherwise against the document's live tree placements.
   fastify.post('/explain', {
     onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
+    config: { mcp: {
+      name: 'hook_explain',
+      description: 'Show which rules and hooks would fire for a document and why each one matches or not, without running anything. Use it when a rule did not act on a document.',
+      args: { ...arg.workspace },
+    } },
     schema: {
       body: {
         type: 'object',
         required: ['documentId'],
         properties: {
-          documentId: { type: 'integer' },
-          event: { type: 'string', default: 'document.inserted' },
-          paths: { type: 'array', items: { type: 'string' } },
+          documentId: { type: 'integer', description: 'Numeric document id.' },
+          event: { type: 'string', default: 'document.inserted', description: 'Event to evaluate against (default document.inserted).' },
+          paths: { type: 'array', items: { type: 'string' }, description: 'Simulate the document landing at these tree paths (e.g. ctx:/inbox) instead of its current placements.' },
         },
       },
     },
@@ -751,6 +773,11 @@ export default async function workspaceHooksRoutes(fastify) {
 
   fastify.get('/*', {
     onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
+    config: { mcp: {
+      name: 'hook_get',
+      description: 'Read one automation file from hook_list: the rule definitions of rules.json or rules/<name>.json (JSON text, tree paths written as ctx:/… and dir:/…), or a hook script. Changes go through api_request PUT /workspaces/:id/hooks/<path>, as far as the workspace allows agents.',
+      args: { ...arg.workspace, '*': { name: 'path', description: 'File path from hook_list, e.g. rules.json.' } },
+    } },
   }, async (request, reply) => {
     try {
       const result = validateHookPath(request.params['*']);

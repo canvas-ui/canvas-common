@@ -158,9 +158,10 @@ class HookRunLog {
      * @param {string} opts.event - filter: event name
      * @param {string} opts.eventId - filter: runs the event with this id started
      * @param {string} opts.runId - filter: exact run id
+     * @param {number} opts.documentId - filter: runs whose docIds include it
      * @returns {Promise<Object[]>}
      */
-    async query({ limit = 50, handler, failed, event, eventId, runId } = {}) {
+    async query({ limit = 50, handler, failed, event, eventId, runId, documentId } = {}) {
         const max = Math.min(Math.max(1, Number(limit) || 50), 500);
         const out = [];
 
@@ -181,6 +182,7 @@ class HookRunLog {
                 if (failed && record.status !== 'error') { continue; }
                 if (event && record.event !== event) { continue; }
                 if (eventId && record.eventId !== eventId) { continue; }
+                if (documentId && !(record.docIds || []).some(id => Number(id) === Number(documentId))) { continue; }
                 if (handler && !(record.handler === handler || String(record.handler || '').includes(handler))) { continue; }
                 out.push(record);
             }

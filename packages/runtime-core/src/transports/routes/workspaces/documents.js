@@ -157,15 +157,14 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
   // mirrors backend storage (populated by sync workers only).
   function rejectBackendsWrite(reply, workspace, selector) {
     if (!selector?.tree) return false;
-    let isBackends = false;
-            void isBackends;
+    let isBackends;
     try {
       isBackends = workspace.getBackendsTree()?.id === workspace.getTree(selector.tree)?.id;
     } catch (_) {
       return false;
     }
     if (!isBackends) return false;
-    const responseObject = new ResponseObject().badRequest('Backends tree is read-only');
+    const responseObject = new ResponseObject().badRequest('The backends tree mirrors the storage backends and only sync changes it: documents cannot be added, filed or removed there. File them in a context or directory tree instead; to clear a stale folder from the backends tree, delete the path (DELETE /workspaces/:id/trees/backends/path/<path>, MCP path_delete).');
     reply.code(responseObject.statusCode).send(responseObject.getResponse());
     return true;
   }
@@ -649,6 +648,26 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     }
   });
 
+  // A selector object in `paths` names its tree. Its type comes from that tree
+  // unless the caller gave one, so a named directory tree is not read as a
+  // context tree. Returns an error message for a tree that does not exist.
+  function typePathSelectors(workspace, spec) {
+    const paths = spec?.paths;
+    const entries = Array.isArray(paths) ? paths : paths ? [...(paths.in || []), ...(paths.not || [])] : [];
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object' || entry.type || !entry.tree) continue;
+      let tree = null;
+      try {
+        tree = workspace.getTree(entry.tree);
+      } catch (error) {
+        if (!/not found/i.test(error?.message || '')) throw error;
+      }
+      if (!tree) return `Unknown tree "${entry.tree}" in paths. List the trees with tree_list (GET /workspaces/:id/trees).`;
+      entry.type = tree.type;
+    }
+    return null;
+  }
+
   // One JSON read contract for native specs, text queries and compound lines.
   // Reject unknown fields instead of letting Fastify remove a query constraint.
   const queryValidator = new Ajv({ coerceTypes: false, removeAdditional: false, strict: false });
@@ -676,6 +695,8 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       } catch (error) {
         return reply.code(400).send(new ResponseObject().badRequest(error.message).getResponse());
       }
+      const unknownTree = [rawSpec, ...(rawLines || [])].map(part => typePathSelectors(workspace, part)).find(Boolean);
+      if (unknownTree) return reply.code(400).send(new ResponseObject().badRequest(unknownTree).getResponse());
       const spec = await applyInlineRelations(workspace, rawSpec);
       const lines = rawLines ? await Promise.all(rawLines.map((line) => applyInlineRelations(workspace, line))) : rawLines;
       const binding = request.resourceToken;
@@ -1280,7 +1301,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'document_unlink',
-      description: 'Remove documents from a tree path without deleting them; they stay in the workspace and in their other paths. In a context tree this clears membership of the last path segment only: unlinking from /a/b leaves the document in /a. Unlinking from / is refused.',
+      description: 'Remove documents from a tree path without deleting them; they stay in the workspace and in their other paths. In a context tree this clears membership of the last path segment only: unlinking from /a/b leaves the document in /a. Unlinking from / is refused, and so is the backends tree, which only sync changes (path_delete clears a stale folder there).',
       args: { ...arg.workspace, ...arg.documentPath },
       body: 'documentIds',
       only: ['context', 'treeNameOrTreeId', 'treeType'],
@@ -1325,8 +1346,9 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       // unlinkMany takes context/directory selectors under distinct keys.
       // resolveContextSelector already returns the right selector for the tree
       // type; route it to the matching key so a directory selector isn't
-      // normalized as a context tree (which throws → 500).
+      // normalized as a context tree.
       const isDirectory = isDirectoryTree(workspace, request.query.treeNameOrTreeId, request.query.treeType);
+      if (isDirectory && rejectBackendsWrite(reply, workspace, contextSelector)) return reply;
       const result = await workspace.unlinkMany(
         documentIds,
         isDirectory ? { directory: contextSelector, attributes } : { context: contextSelector, attributes },
@@ -1625,7 +1647,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [authenticateContent],
     config: { mcp: {
       name: 'document_content_get',
-      description: 'Read the stored bytes of a file document (text is returned as body, anything else base64 in bodyBase64 with its contentType), or the parsed body of an e-mail with format "email". Only documents with a storage location have content; notes, links and tasks answer 404 here and are read with document_get. The whole file is returned, so check metadata.size with document_get first.',
+      description: 'Read the stored bytes of a file document, or the parsed body of an e-mail with format "email". Text comes back as body, PNG, JPEG, GIF and WebP images up to 5 MiB as image content, and other files up to 64 KiB as base64 in bodyBase64; anything larger is refused with its size and a download URL. Only documents with a storage location have content; notes, links and tasks answer 404 here and are read with document_get.',
       args: {
         ...arg.workspace, ...arg.document,
         url: { description: 'Read one attachment or one stored copy instead of the primary content: a url from the document\'s data.attachments or locations.' },
