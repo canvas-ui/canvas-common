@@ -1,8 +1,12 @@
 import { toolSchemas } from './schema.js';
 import { buildTool, toolRequest } from './tools.js';
 import { PROTOCOL_VERSION, rpcError, complete, requestMetadata, requestHeaders, validateRequest } from './protocol.js';
+import { MCP_ENDPOINT as endpoint, bridgeHeaders } from './bridge.js';
+import { publicBaseUrl } from '../lib/public-url.js';
 
-const endpoint = '/rest/v2/mcp';
+/** The OAuth resource identifier of this endpoint (RFC 8707) and its metadata URL (RFC 9728). */
+export const mcpResource = request => `${publicBaseUrl(request)}${endpoint}`;
+export const mcpResourceMetadataUrl = request => `${publicBaseUrl(request)}/.well-known/oauth-protected-resource${endpoint}`;
 const prefix = '/rest/v2';
 const passHeaders = ['content-type', 'accept', 'range', 'if-match', 'if-none-match', 'upload-offset', 'x-canvas-mtime'];
 const pattern = url => new RegExp(`^${url.split(/(:\w+|\*)/).map(part => part === '*' ? '.*' : part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')}/?$`);
@@ -157,7 +161,7 @@ export function installMcp(app) {
         const request = entry ? toolRequest(entry, args) : apiRequest(args);
         if (request.error) return result({ isError: true, content: [{ type: 'text', text: request.error }] });
         try {
-            const response = await app.inject({ method: request.method, url: request.url, headers: { authorization, ...request.headers }, payload: request.body });
+            const response = await app.inject({ method: request.method, url: request.url, headers: { authorization, ...request.headers, ...bridgeHeaders() }, payload: request.body });
             const type = String(response.headers['content-type'] || '');
             const payload = { statusCode: response.statusCode, ...(request.withHeaders ? { headers: response.headers } : {}),
                 ...(type.includes('json') ? { body: response.json() } : type.startsWith('text/') ? { body: response.body } : { contentType: type, bodyBase64: response.rawPayload.toString('base64') }) };
@@ -177,8 +181,21 @@ export function installMcp(app) {
             if (request.headers.origin && request.headers.origin !== `${request.protocol}://${request.headers.host}`) {
                 return reply.code(403).send({ message: 'Invalid MCP origin' });
             }
-            if (!request.headers.authorization?.startsWith('Bearer ')) return reply.code(401).send({ message: 'Bearer token required' });
-            await app.authenticate(request, reply);
+            // The challenge points OAuth clients at the protected-resource metadata.
+            const challenge = (message, error) => reply.code(401)
+                .header('WWW-Authenticate', `Bearer resource_metadata="${mcpResourceMetadataUrl(request)}"${error ? `, error="${error}"` : ''}`)
+                .send({ message });
+            if (!request.headers.authorization?.startsWith('Bearer ')) return challenge('Bearer token required');
+            try {
+                await app.authenticate(request, reply);
+            } catch (error) {
+                if ((error.statusCode || 401) === 401) return challenge(error.message || 'Authentication failed', 'invalid_token');
+                throw error;
+            }
+            if (reply.sent) return reply;
+            if (request.oauth && request.oauth.resource !== mcpResource(request)) {
+                return challenge(`This token was issued for ${request.oauth.resource}`, 'invalid_token');
+            }
         });
         instance.post(endpoint, async (request, reply) => {
             const failure = validateRequest(request.body, request.headers);

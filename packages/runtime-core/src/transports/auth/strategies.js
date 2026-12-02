@@ -10,6 +10,7 @@ import _ResponseObject from '../ResponseObject.js';
 // the same machine ends up spelled two ways.
 import { normalizeDeviceOs, normalizeDeviceType } from '@augmentd-labs/canvas-synapsd/src/utils/device-facets.js';
 import { createLogger } from '../../utils/log.js';
+import { viaMcp, MCP_ENDPOINT } from '../mcp/bridge.js';
 
 // Export the auth service and strategies
 export { authService, imapAuthStrategy, ldapAuthStrategy };
@@ -312,6 +313,20 @@ export async function verifyApiToken(request, _reply) {
     tokenResult = await request.server.authService.verifyApiToken(token);
   } catch (tokenError) {
     request.log.warn({ err: tokenError }, 'API token verification failed');
+  }
+
+  // OAuth access tokens are issued for the MCP endpoint and work only there
+  // (and on the REST calls the MCP bridge makes for that caller).
+  if (!tokenResult && token.startsWith('canvas-oauth-')) {
+    const grant = viaMcp(request) ? await request.server.authService.verifyOAuthAccessToken(token) : null;
+    if (grant) {
+      tokenResult = grant;
+      request.oauth = { clientId: grant.clientId, scope: grant.scope, resource: grant.resource };
+    } else {
+      const error = new Error(viaMcp(request) ? 'Invalid or expired OAuth access token' : `OAuth access tokens are valid only for ${MCP_ENDPOINT}`);
+      error.statusCode = 401;
+      throw error;
+    }
   }
 
   // If user token not found, try resource-level token (workspace, context, etc.)

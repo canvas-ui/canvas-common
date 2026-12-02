@@ -18,6 +18,7 @@ const TOKEN_TYPES = {
   API: 'api',
   DEVICE: 'device',
   REFRESH: 'refresh',
+  OAUTH: 'oauth',
   VERIFICATION: 'verification',
   PASSWORD_RESET: 'password_reset'
 };
@@ -110,6 +111,7 @@ class AuthService {
   #smtpConfig = null;
   #rateLimitStore;
   #tokenManager = null;
+  #oauthClients;
 
   constructor() {
     // Init happens in initialize() to ensure env is loaded
@@ -283,6 +285,7 @@ class AuthService {
     this.#tokensStore = this.#indexes.createIndex('tokens');
     this.#passwordsStore = this.#indexes.createIndex('passwords');
     this.#rateLimitStore = this.#indexes.createIndex('rateLimits');
+    this.#oauthClients = this.#indexes.createIndex('oauthClients');
 
     // Initialize file-based token manager if user home path is provided
     if (options.userHomePath) {
@@ -560,11 +563,125 @@ class AuthService {
       tokensJson = this.#tokensStore.get(userId) || {};
     }
 
-    return Object.values(tokensJson).map(token => {
-      // Never return the hash
-      const { _hash, ...tokenWithoutHash } = token;
-      return tokenWithoutHash;
-    });
+    return Object.values(tokensJson).map(({ hash: _hash, refreshHash: _refreshHash, ...token }) => token);
+  }
+
+  #readTokens(userId) {
+    return this.#tokenManager ? this.#tokenManager.readTokens(userId) : (this.#tokensStore.get(userId) || {});
+  }
+
+  #writeTokens(userId, tokens) {
+    if (this.#tokenManager) this.#tokenManager.writeTokens(userId, tokens);
+    else this.#tokensStore.set(userId, tokens);
+  }
+
+  #tokenUserIds() {
+    return this.#tokenManager ? this.#tokenManager.listUserIds() : Object.keys(this.#tokensStore.store || {});
+  }
+
+  /** Find the OAuth grant whose `field` hash matches `value`. */
+  #findOAuthGrant(field, value) {
+    const hash = crypto.createHash('sha256').update(value).digest('hex');
+    for (const userId of this.#tokenUserIds()) {
+      const tokens = this.#readTokens(userId);
+      for (const token of Object.values(tokens)) {
+        if (token.type === TOKEN_TYPES.OAUTH && token[field] === hash) return { userId, tokens, grant: token };
+      }
+    }
+    return null;
+  }
+
+  #mintOAuthPair(grant, { accessTtlMs, refreshTtlMs }) {
+    const access = `canvas-oauth-${crypto.randomBytes(24).toString('hex')}`;
+    const refresh = `canvas-oauth-refresh-${crypto.randomBytes(32).toString('hex')}`;
+    const now = Date.now();
+    grant.hash = crypto.createHash('sha256').update(access).digest('hex');
+    grant.refreshHash = crypto.createHash('sha256').update(refresh).digest('hex');
+    grant.expiresAt = new Date(now + accessTtlMs).toISOString();
+    grant.refreshExpiresAt = new Date(now + refreshTtlMs).toISOString();
+    return { access, refresh };
+  }
+
+  /**
+   * Record an OAuth grant (one per authorization) in the user's token list,
+   * where it shows up beside API tokens and deleting it revokes the client.
+   * Stores only hashes; returns the token values once.
+   */
+  async issueOAuthGrant(userId, { clientId, clientName, scope, resource }, ttl) {
+    this.#ensureInitialized();
+    const tokens = this.#readTokens(userId);
+    const grant = {
+      id: uuidv4(),
+      userId,
+      type: TOKEN_TYPES.OAUTH,
+      name: `${clientName || clientId} (OAuth)`,
+      description: `Signed in through OAuth for ${resource}`,
+      clientId,
+      scope,
+      resource,
+      createdAt: new Date().toISOString(),
+      lastUsedAt: null,
+    };
+    const pair = this.#mintOAuthPair(grant, ttl);
+    tokens[grant.id] = grant;
+    this.#writeTokens(userId, tokens);
+    return { ...pair, grant };
+  }
+
+  /**
+   * Swap a refresh token for a new access/refresh pair (the old refresh token
+   * stops working). Returns null when it is unknown, expired, or belongs to a
+   * different client.
+   */
+  async refreshOAuthGrant(refreshValue, clientId, ttl) {
+    this.#ensureInitialized();
+    if (!refreshValue) return null;
+    const found = this.#findOAuthGrant('refreshHash', refreshValue);
+    if (!found || found.grant.clientId !== clientId) return null;
+    if (new Date(found.grant.refreshExpiresAt) < new Date()) return null;
+    const pair = this.#mintOAuthPair(found.grant, ttl);
+    this.#writeTokens(found.userId, found.tokens);
+    return { ...pair, grant: found.grant };
+  }
+
+  /** Resolve an OAuth access token to { userId, tokenId, clientId, scope, resource }, or null. */
+  async verifyOAuthAccessToken(value) {
+    this.#ensureInitialized();
+    if (!value) return null;
+    const found = this.#findOAuthGrant('hash', value);
+    if (!found || new Date(found.grant.expiresAt) < new Date()) return null;
+    found.grant.lastUsedAt = new Date().toISOString();
+    this.#writeTokens(found.userId, found.tokens);
+    const { id: tokenId, clientId, scope, resource } = found.grant;
+    return { userId: found.userId, tokenId, clientId, scope, resource };
+  }
+
+  /** Delete the grant an access or refresh token belongs to (RFC 7009). */
+  async revokeOAuthToken(value, clientId) {
+    this.#ensureInitialized();
+    if (!value) return false;
+    const found = this.#findOAuthGrant('hash', value) || this.#findOAuthGrant('refreshHash', value);
+    if (!found || found.grant.clientId !== clientId) return false;
+    delete found.tokens[found.grant.id];
+    this.#writeTokens(found.userId, found.tokens);
+    return true;
+  }
+
+  /** Registered OAuth clients (dynamic registration), keyed by client_id. */
+  getOAuthClient(clientId) {
+    this.#ensureInitialized();
+    return typeof clientId === 'string' ? this.#oauthClients.get(clientId) || null : null;
+  }
+
+  saveOAuthClient(client) {
+    this.#ensureInitialized();
+    this.#oauthClients.set(client.client_id, client);
+    return client;
+  }
+
+  countOAuthClients() {
+    this.#ensureInitialized();
+    return Object.keys(this.#oauthClients.store || {}).length;
   }
 
   /**
