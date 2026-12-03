@@ -8,9 +8,7 @@ export function mapRulePaths(rule, transform) {
     for (const key of PATH_KEYS) if (when[key] !== undefined) when[key] = map(when[key]);
     const then = (rule.then || []).map(action => {
         const next = { ...action };
-        if (['link', 'unlink'].includes(action.action)) {
-            for (const key of ['paths', 'path']) if (next[key] !== undefined) next[key] = map(next[key]);
-        }
+        if (['link', 'unlink'].includes(action.action) && next.paths !== undefined) next.paths = map(next.paths);
         if (action.output) {
             next.output = { ...action.output };
             if (action.output.note?.path) next.output.note = { ...action.output.note, path: map(action.output.note.path) };

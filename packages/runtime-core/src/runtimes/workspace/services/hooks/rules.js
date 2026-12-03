@@ -11,6 +11,7 @@ import { download } from './download.js';
 import { extractAttachments, emailDate } from './attachments.js';
 import { sendFile } from './send-file.js';
 import { classifyDocument } from '../../db/classifier.js';
+import { runAsHandler } from '../../runtime/actor.js';
 
 /**
  * Declarative hook rules (canvas.hook-rules/v1).
@@ -277,6 +278,12 @@ function parseLinkTarget(raw) {
     return { tree, path: value.slice(qualifier[0].length) || '/' };
 }
 
+// A parsed target as the transaction log and the run log write it: ctx:/a, dir:/a, <tree>:/a.
+function qualifiedTarget(target) {
+    const prefix = ({ context: 'ctx', directory: 'dir' })[target.tree] || target.tree;
+    return `${prefix}:${target.path.startsWith('/') ? target.path : `/${target.path}`}`;
+}
+
 // Directory selector for a parsed non-context target. The default
 // 'directory' tree takes a bare path; named trees go
 // tree-qualified so 'backends:'/custom trees resolve to the right tree.
@@ -452,10 +459,9 @@ export function expandKeyTemplate(template, { doc, sourceKey, date = documentDat
 // target `dir:/bar` files `.../foo/a/b` into `dir:/bar/a/b` — one placement
 // per matched path. Without a matched prefix (no `path` condition, or the
 // document sits exactly at the prefix) the targets are used as written.
-
-
 function resolveTargetPaths(action, scope) {
-    const raw = asArray(action.paths || action.path || []).filter(Boolean).map((p) => interpolate(String(p), scope));
+    if (action.path !== undefined) { throw new Error(`${action.action} takes "paths" (a list of folders), not "path"`); }
+    const raw = asArray(action.paths || []).filter(Boolean).map((p) => interpolate(String(p), scope));
     if (action.recursive !== true) { return raw; }
     const rels = [...new Set((scope.match?.all || []).map((m) => m.rel).filter((rel) => typeof rel === 'string'))];
     if (!rels.length) { return raw; }
@@ -473,6 +479,7 @@ const ACTIONS = {
     // emitEvent:false so the resulting membership change can't re-trigger rules.
     async link(action, { workspace, doc, scope, logger, provenance }) {
         if (!doc?.id) { return; }
+        const targets = [];
         for (const rawPath of resolveTargetPaths(action, scope)) {
             const target = parseLinkTarget(rawPath);
             const selector = target.tree !== 'context'
@@ -484,8 +491,10 @@ const ACTIONS = {
                 emitEvent: false,
                 provenance,
             });
+            targets.push(qualifiedTarget(target));
             logger.debug(`rule link: ${doc.id} -> ${target.tree}:${target.path}`);
         }
+        return { targets };
     },
 
     /**
@@ -650,6 +659,7 @@ const ACTIONS = {
         }
         const landed = res?.to?.url || res?.added?.[0] || `stored://${to}/${key ?? source.key}`;
         logger.debug(`rule store: ${doc.id} ${mode}d ${source.backend}:${source.key} -> ${landed}${res?.state === 'pending' ? ' (pending sync)' : ''}`);
+        return { targets: [landed] };
     },
 
     /**
@@ -762,6 +772,7 @@ const ACTIONS = {
     // stays in the index and on its other paths.
     async unlink(action, { workspace, doc, scope, logger, provenance }) {
         if (!doc?.id) { return; }
+        const targets = [];
         for (const rawPath of resolveTargetPaths(action, scope)) {
             const target = parseLinkTarget(rawPath);
             const selector = target.tree !== 'context'
@@ -771,8 +782,10 @@ const ACTIONS = {
             // origin:'rule' + depth, so cascade defaults keep them from
             // re-triggering non-opted-in automation.
             await workspace.unlink(doc.id, selector, { provenance });
+            targets.push(qualifiedTarget(target));
             logger.debug(`rule unlink: ${doc.id} -x- ${target.tree}:${target.path}`);
         }
+        return { targets };
     },
 
     // Purge the document from the index (all paths, all bitmaps). Bytes on
@@ -1042,6 +1055,11 @@ export async function executeRuleActions(rule, context, logger) {
         depth: (Number.isInteger(payload?.depth) ? payload.depth : 0) + 1,
     };
 
+    // Writes made below are logged with this rule's id (transaction log `handler`).
+    return runAsHandler(rule.id || '?', () => runActions(rule, { workspace, doc, payload, context, scope, logger, provenance }));
+}
+
+async function runActions(rule, { workspace, doc, payload, context, scope, logger, provenance }) {
     const results = [];
     for (const action of rule.then) {
         const handler = ACTIONS[action?.action];
@@ -1061,9 +1079,12 @@ export async function executeRuleActions(rule, context, logger) {
             // did nothing; anything else is a plain success.
             const outcome = await handler(withBackendAddresses(action, workspace.dataBackends || {}), { workspace, doc, payload, context, scope, logger, provenance });
             if (action.action === 'download' && outcome?.documentId) scope.downloads.push(outcome.documentId);
+            // `targets` is where the action put the document: tree paths
+            // for link and unlink, the storage URL for store.
+            const targets = Array.isArray(outcome?.targets) && outcome.targets.length ? outcome.targets.map(String) : null;
             results.push(outcome && typeof outcome === 'object' && outcome.status === 'skipped'
                 ? { action: action.action, status: 'skipped', ...(outcome.error ? { error: String(outcome.error) } : {}) }
-                : { action: action.action, status: 'ok' });
+                : { action: action.action, status: 'ok', ...(targets ? { targets } : {}) });
         } catch (err) {
             logger.warn(`rule ${rule.id || '?'} action ${action.action} failed: ${err.message}`);
             results.push({ action: action.action, status: 'error', error: err.message });

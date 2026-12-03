@@ -9,7 +9,7 @@ import crypto from 'crypto';
  *
  * Every handler execution (JS hook file or declarative rule) appends one JSON
  * line to the workspace's `var/hooks/runs.jsonl` — the observability surface
- * behind `GET /workspaces/:id/hooks/runs`, the UI Runs tab and
+ * behind `GET /workspaces/:id/hooks/runs`, the UI Activity tab and
  * `canvas ws <name> hooks runs`. Records are also the replay source: they keep
  * the triggering envelope with the document body stripped to `{ id, schema }`
  * (replay reloads the live document by id).
@@ -20,7 +20,9 @@ import crypto from 'crypto';
  *     handlerType: 'hook'|'rule', handler,      // file path rel. hooks/ | rule id
  *     docIds: number[], durationMs,
  *     status: 'ok'|'error'|'skipped', error?, skipReason?,
- *     actions?: [{ action, status, error? }],   // rule runs
+ *     actions?: [{ action, status, error?, targets? }],   // rule runs; targets = where
+ *                                               // the action put the document
+ *                                               // (ctx:/a, dir:/a, stored://backend/key)
  *     outputTail?,                              // first 1 KiB of output text
  *     trace?: [{ t, level, msg }],              // execution log (createRunTrace)
  *     replayEnvelope? }

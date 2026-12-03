@@ -12,7 +12,7 @@ importers:
   .:
     dependencies:
       '@augmentd-labs/canvas-protocol':
-        specifier: ^0.5.2
+        specifier: ^0.5.3
         version: link:packages/protocol
       '@augmentd-labs/canvas-synapsd':
         specifier: github:canvas-ui/canvas-synapsd#main
@@ -163,7 +163,7 @@ importers:
   packages/runtime-core:
     dependencies:
       '@augmentd-labs/canvas-protocol':
-        specifier: ^0.5.2
+        specifier: ^0.5.3
         version: link:../protocol
       '@augmentd-labs/canvas-synapsd':
         specifier: github:canvas-ui/canvas-synapsd#main

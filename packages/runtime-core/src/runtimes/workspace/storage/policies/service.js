@@ -5,6 +5,7 @@ import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { readPolicyConfig, normalizePolicy, parsePolicyPath, relativeTo, blobBackendName } from './index.js';
 import { transferFilename, joinKey } from '../../services/hooks/key-utils.js';
 import { expandKeyTemplate } from '../../services/hooks/rules.js';
+import { filedPaths } from '../../db/placements.js';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const endpointKey = r => JSON.stringify([r.backend, r.key]);
@@ -188,8 +189,7 @@ export default class StoragePolicyService {
             if (filter.filename && !glob(filter.filename, filename)) continue;
             const mime = doc.metadata?.contentType || doc.locations?.find(l => l.metadata?.contentType)?.metadata.contentType || '';
             if (filter.mime && !glob(filter.mime, mime)) continue;
-            for (const placement of placements.filter(p => p.treeId === tree.id)) for (const virtualPath of placement.paths.filter(p =>
-                placement.type !== 'context' || !placement.paths.some(child => child.startsWith(`${p === '/' ? '' : p}/`) && child !== p))) {
+            for (const placement of placements.filter(p => p.treeId === tree.id)) for (const virtualPath of filedPaths(placement)) {
                 const rel = relativeTo(parsed.path, virtualPath);
                 if (rel == null || (!policy.recursive && rel !== '')) continue;
                 for (const target of policy.targets) {
@@ -363,8 +363,7 @@ export default class StoragePolicyService {
             }
             for (const placement of document.placements) {
                 if (placement.type !== 'context') continue;
-                const paths = placement.paths.filter(p => p !== '/' && !placement.paths.some(child => child.startsWith(`${p}/`))
-                    && !document.remove.some(b => b.treeId === placement.treeId && b.virtualPath === p));
+                const paths = filedPaths(placement).filter(p => p !== '/' && !document.remove.some(b => b.treeId === placement.treeId && b.virtualPath === p));
                 for (const p of paths) await this.#workspace.link(document.id, { context: { tree: placement.treeId, path: p }, emitEvent: false });
             }
         }

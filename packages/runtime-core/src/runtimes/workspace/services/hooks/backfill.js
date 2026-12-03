@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { explainRule } from './rules.js';
 import { classifyDocument, normalizeSchemaId } from '../../db/classifier.js';
+import { filedTreePaths } from '../../db/placements.js';
 
 // Hard ceiling on one batch; the webui's batch size knob goes up to this.
 export const BACKFILL_MAX_LIMIT = 10000;
@@ -117,15 +118,9 @@ export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'd
     for (const document of docs) {
         if (shouldStop?.()) break;
         if (!document?.id) continue;
-        // Live placements ({ treeName: [paths] }; context-type trees merged
-        // under 'context' to mirror live-event payload shape).
-        const treePaths = {};
-        const placements = await workspace.listDocumentPlacements(document.id).catch(() => []);
-        for (const placement of placements) {
-            if (!placement?.paths?.length) continue;
-            const key = placement.type === 'context' ? 'context' : placement.tree;
-            treePaths[key] = [...new Set([...(treePaths[key] || []), ...placement.paths])];
-        }
+        // Where the document is filed now stands in for the landing selector
+        // of a live event.
+        const treePaths = filedTreePaths(await workspace.listDocumentPlacements(document.id).catch(() => []));
         const payload = {
             id: document.id, document, context: null, directory: null, treePaths,
             eventId: crypto.randomUUID(), origin: 'backfill', depth: 0, backfill: true,

@@ -15,7 +15,7 @@ export default async function workspaceTransactionsRoutes(fastify) {
     onRequest: [fastify.authenticate, requireWorkspaceRead()],
     config: { mcp: {
       name: 'transaction_list',
-      description: 'Read the workspace transaction log, newest first: one entry per document that was inserted, updated, moved, linked to a path, unlinked or deleted, plus tree changes, with who did it (by: user:…, agent:…, rule, hook, system), where (paths such as ctx:/projects/x or backends:/imap/account/INBOX) and a title, sender and url to recognise the document. Use it to review what came into a workspace and how it was filed, for example before proposing rules: op=insert shows what arrives, op=link with by=user: shows where the user files things. Page with before=<nextBefore of the previous answer>.',
+      description: 'Read the workspace transaction log, newest first: one entry per document that was inserted, updated, moved, linked to a path, unlinked or deleted, plus tree changes, with who did it (by: user:…, agent:…, rule, hook, system; handler names the rule or hook file), where (paths such as ctx:/projects/x or backends:/imap/account/INBOX) and a title, sender and url to recognise the document. Use it to review what came into a workspace and how it was filed, for example before proposing rules: op=insert shows what arrives, op=link with by=user: shows where the user files things. Page with before=<nextBefore of the previous answer>.',
       args: { ...arg.workspace },
     } },
     schema: {
@@ -30,6 +30,7 @@ export default async function workspaceTransactionsRoutes(fastify) {
           op: { type: 'string', description: `One of ${TRANSACTION_OPS.join(', ')}, or tree for tree changes. Several separated by commas.` },
           schema: { type: 'string', description: 'Document type: email, note, tab, file, or a parent such as message.' },
           by: { type: 'string', description: 'Who wrote: exact (rule, hook, system, user:jane@corp.tld) or a prefix ending in a colon (user:, agent:).' },
+          handler: { type: 'string', description: 'What one rule or hook file wrote: the rule id or hook file path, as hook_list and hook_run_list name it.' },
           path: { type: 'string', description: 'Tree path prefix. Qualify the tree (ctx:/projects, dir:/Archive, backends:/imap) or give a bare path to match any tree.' },
           documentId: { type: 'integer', minimum: 1, description: 'History of one document.' },
           q: { type: 'string', description: 'Text anywhere in the entry (title, sender, url, path), case-insensitive.' },

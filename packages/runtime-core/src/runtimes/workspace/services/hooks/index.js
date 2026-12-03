@@ -7,7 +7,9 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { createLogger } from '../../../../utils/log.js';
 import { classifyDocument } from '../../db/classifier.js';
+import { filedTreePaths } from '../../db/placements.js';
 import { resolveRuleFiles, loadRuleFile, matchRule, ruleListensTo, executeRuleActions, resolveRuleMatch } from './rules.js';
+import { runAsHandler } from '../../runtime/actor.js';
 import { buildHookAgentPrompt } from './agent-prompt.js';
 import { resolveHookFiles, statFile } from './files.js';
 import HookRunLog, { buildReplayEnvelope, createRunTrace } from './run-log.js';
@@ -695,15 +697,10 @@ class HookService extends EventEmitter {
         }
         if (needsPaths) {
             try {
-                // `treePaths` ({ treeName: [paths] }) is the classifier's own
-                // channel for live placements — the backfill endpoint feeds it
-                // the same way. Keyed by tree name so tree-qualified prefixes
-                // ('backends:/…') keep working.
-                const treePaths = {};
-                for (const tree of (await workspace.listTrees()) || []) {
-                    const paths = await workspace.listDocumentTreeMemberships(documentId, tree.id).catch(() => []);
-                    if (paths?.length) { treePaths[tree.name] = paths; }
-                }
+                // `treePaths` is the classifier's channel for where the
+                // document is filed now; "apply to existing" feeds it the
+                // same way.
+                const treePaths = filedTreePaths(await workspace.listDocumentPlacements(documentId));
                 if (Object.keys(treePaths).length) { next = { ...next, treePaths }; }
             } catch (err) {
                 logger.debug(`Membership lookup for rule path matching failed: ${err.message}`);
@@ -874,7 +871,8 @@ class HookService extends EventEmitter {
         const trace = createRunTrace(context.logger || logger);
         context.logger = trace.logger;
         try {
-            await run(context);
+            const name = meta?.workspace ? this.#hookName(meta.workspace, hookPath) : hookPath;
+            await runAsHandler(name, () => run(context));
         } catch (err) {
             error = err;
             logger.warn(`Error running workspace hook ${hookPath}: ${err.message}`);

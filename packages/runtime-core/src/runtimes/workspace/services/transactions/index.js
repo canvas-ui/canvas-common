@@ -3,7 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import { classifyDocument } from '../../db/classifier.js';
-import { currentActor } from '../../runtime/actor.js';
+import { currentActor, currentHandler } from '../../runtime/actor.js';
 
 /**
  * Workspace transaction log: what was ingested, changed, filed, unfiled and
@@ -14,7 +14,7 @@ import { currentActor } from '../../runtime/actor.js';
  * moves, imports). Tree changes come from the workspace's tree events.
  *
  * A line (keys in this order, absent when empty):
- *   { ts, op, id, schema, title, paths, by, via, origin, causedBy,
+ *   { ts, op, id, schema, title, paths, by, via, origin, handler, causedBy,
  *     from, url, mime, features, moved, recursive, silent }
  *
  *   op      insert | update | move | link | unlink | delete, or tree.path.* / tree.* for a tree change
@@ -24,6 +24,11 @@ import { currentActor } from '../../runtime/actor.js';
  *   via     client app and device of the request, when known
  *   origin, causedBy   provenance of an automated write (causedBy = the
  *           triggering eventId, as in the hook run log)
+ *   handler the rule id or hook file whose run made the write, as in the hook
+ *           run log. A folder a rule creates while filing has it too.
+ *
+ * A `link` leaves the context root out of `paths`: every document is there,
+ * so it says nothing about where the document was filed.
  *
  * Read it with tail, grep and jq, or through `query()`.
  *
@@ -99,7 +104,7 @@ export default class TransactionLog {
      */
     record(entry) {
         if (!this.settings.enabled) return;
-        this.#queue.push({ entry, actor: currentActor(), at: Date.now() });
+        this.#queue.push({ entry, actor: currentActor(), handler: currentHandler(), at: Date.now() });
         this.#schedule();
     }
 
@@ -109,7 +114,7 @@ export default class TransactionLog {
         const log = this;
         this.#treeListener = function (payload = {}) {
             if (!TREE_EVENTS.includes(this.event) || !log.settings.enabled) return;
-            log.#queue.push({ tree: { event: this.event, payload }, actor: currentActor(), at: Date.now() });
+            log.#queue.push({ tree: { event: this.event, payload }, actor: currentActor(), handler: currentHandler(), at: Date.now() });
             log.#schedule();
         };
         this.#workspace.on('tree.**', this.#treeListener);
@@ -152,8 +157,22 @@ export default class TransactionLog {
         return selectorPaths(selector).map((p) => `${prefix}:${p.startsWith('/') ? p : `/${p}`}`);
     }
 
-    async #lines({ entry, tree, actor, at }) {
-        if (tree) return [this.#treeLine(tree, actor, at)];
+    // Names a file location the way the storage API addresses it,
+    // `stored://<backend>/<key>`. A mounted folder keeps its files under a
+    // device path (`file://<device>/<abs>`), which says nothing to a reader.
+    // A location that is not on a backend of this workspace stays as it is.
+    async #locationNames(document) {
+        const names = new Map();
+        if ((document?.locations || []).some((location) => !String(location?.url).startsWith('stored://'))) {
+            try {
+                for (const { url, backend, key } of await this.#workspace.documentByteEndpoints(document)) names.set(url, `stored://${backend}/${key}`);
+            } catch { /* the url is the name */ }
+        }
+        return (url) => names.get(url) ?? url;
+    }
+
+    async #lines({ entry, tree, actor, handler, at }) {
+        if (tree) return [this.#treeLine(tree, actor, handler, at)];
         const { ids = [], provenance } = entry;
         let documents = entry.documents;
         if (!documents && ids.length <= HYDRATE_MAX) {
@@ -162,34 +181,41 @@ export default class TransactionLog {
             }));
         }
         const automated = provenance?.origin && provenance.origin !== 'user' ? provenance.origin : null;
+        const placed = [...this.#qualify(entry.context, 'context'), ...this.#qualify(entry.directory, 'directory')];
         const shared = {
-            paths: [...this.#qualify(entry.context, 'context'), ...this.#qualify(entry.directory, 'directory')],
+            paths: entry.op === 'link' ? placed.filter((p) => p !== 'ctx:/') : placed,
             by: automated || actor?.by || 'system',
             via: automated ? undefined : actor?.via,
             origin: automated || undefined,
+            handler: handler || undefined,
             causedBy: provenance?.causedBy || undefined,
         };
         const features = (entry.features || []).filter((key) => !key.startsWith('data/schema/'));
         const moves = new Map((entry.moves || []).map((move) => [move.id, move]));
         const ts = new Date(at).toISOString();
+        const moved = await Promise.all(ids.map(async (id, index) => {
+            const move = moves.get(id);
+            if (!move) return undefined;
+            const name = await this.#locationNames(documents?.[index]);
+            return { from: [move.from ?? []].flat().map(name), to: [move.to ?? []].flat().map(name) };
+        }));
         return ids.map((id, index) => {
             const described = describeDocument(documents?.[index]);
-            const move = moves.get(id);
             return {
                 ts, op: entry.op, id,
                 schema: described.schema, title: described.title,
                 paths: shared.paths.length ? shared.paths : undefined,
-                by: shared.by, via: shared.via, origin: shared.origin, causedBy: shared.causedBy,
+                by: shared.by, via: shared.via, origin: shared.origin, handler: shared.handler, causedBy: shared.causedBy,
                 from: described.from, url: described.url, mime: described.mime,
                 features: features.length ? features : undefined,
-                moved: move ? { from: move.from, to: move.to } : undefined,
+                moved: moved[index],
                 recursive: entry.recursive || undefined,
                 silent: entry.silent || undefined,
             };
         });
     }
 
-    #treeLine({ event, payload }, actor, at) {
+    #treeLine({ event, payload }, actor, handler, at) {
         const name = this.#treeName({ tree: payload.treeId ?? payload.treeName ?? payload.id }, payload.treeName || payload.name || undefined);
         const prefix = name === 'context' ? 'ctx' : name === 'directory' ? 'dir' : name;
         const qualify = (p) => (typeof p === 'string' && p ? `${prefix ?? 'tree'}:${p}` : null);
@@ -201,7 +227,8 @@ export default class TransactionLog {
             title: event.startsWith('tree.path.') ? undefined : (event.startsWith('tree.layer.') ? payload.source : name) || undefined,
             paths: paths.length ? paths : undefined,
             by: automated || actor?.by || 'system', via: automated ? undefined : actor?.via,
-            origin: automated || undefined, causedBy: payload.causedBy || undefined,
+            origin: automated || undefined, handler: handler || undefined,
+            causedBy: payload.causedBy || undefined,
             moved: payload.pathFrom && payload.pathTo ? { from: qualify(payload.pathFrom), to: qualify(payload.pathTo) } : undefined,
             recursive: payload.recursive || undefined,
         };
@@ -234,12 +261,13 @@ export default class TransactionLog {
      * @param {string|string[]} [filter.op] - exact op, or `tree` for every tree change
      * @param {string} [filter.schema] - `email`, `message/email`, or a parent such as `message`
      * @param {string} [filter.by] - exact (`rule`) or prefix (`agent:`, `user:`)
+     * @param {string} [filter.handler] - rule id or hook file that made the write
      * @param {string} [filter.path] - tree-qualified path prefix (`ctx:/projects`), or a bare path matched in any tree
      * @param {number} [filter.documentId]
      * @param {string} [filter.q] - case-insensitive text anywhere in the line
      * @returns {Promise<{ entries: Object[], nextBefore: string|null }>}
      */
-    async query({ limit = 100, before, since, until, op, schema, by, path: pathPrefix, documentId, q } = {}) {
+    async query({ limit = 100, before, since, until, op, schema, by, handler, path: pathPrefix, documentId, q } = {}) {
         await this.flush();
         const max = Math.min(Math.max(1, Number(limit) || 100), 1000);
         const ops = op ? [op].flat().map(String) : null;
@@ -267,6 +295,7 @@ export default class TransactionLog {
                 if (!(actual === schemaName || actual.startsWith(`${schemaName}/`) || actual.endsWith(`/${schemaName}`))) return false;
             }
             if (by && !(line.by === by || (by.endsWith(':') && String(line.by || '').startsWith(by)))) return false;
+            if (handler && line.handler !== handler) return false;
             if (pathPrefix && !(line.paths || []).some(inPath)) return false;
             if (beforeTs && line.ts === beforeTs && skip > 0) { skip--; return false; }
             return true;

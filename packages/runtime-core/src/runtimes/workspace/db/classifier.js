@@ -67,6 +67,22 @@ export function mimeFromLocations(locations) {
     }
     return null;
 }
+
+/**
+ * File name from where the bytes are kept, for a file a backend indexed in
+ * place: it has a path there and no name of its own. A content-addressed key
+ * is a hash, not a name, and is skipped.
+ */
+export function filenameFromLocations(locations) {
+    if (!Array.isArray(locations)) { return null; }
+    for (const loc of locations) {
+        const match = /^stored:\/\/[^/]+\/(.+)$/.exec(String(loc?.url || ''));
+        if (!match) { continue; }
+        const name = match[1].split('/').pop();
+        if (name && !/^[a-f0-9]{64}$/i.test(name)) { return name; }
+    }
+    return null;
+}
 const ARXIV_RE = /arxiv\.org\/(?:abs|pdf)\//i;
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp', 'ico']);
 
@@ -161,7 +177,8 @@ class Classification {
         this.thread = text(data.threadId)
             || (['slack', 'teams'].includes(this.platform) ? text(doc?.metadata?.remoteId) : null);
         this.filename = doc?.metadata?.filename || doc?.data?.filename
-            || (doc?.locations || []).map((l) => l?.metadata?.filename).find(Boolean) || null;
+            || (doc?.locations || []).map((l) => l?.metadata?.filename).find(Boolean)
+            || filenameFromLocations(doc?.locations);
         this.attachments = Array.isArray(doc?.data?.attachments) ? doc.data.attachments : [];
         // Paths keyed by tree so inPath can be tree-qualified: context paths
         // under 'context'; directory-type trees under their actual tree name

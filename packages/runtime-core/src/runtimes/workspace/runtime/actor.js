@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * scheduled jobs) has no actor.
  */
 const requests = new AsyncLocalStorage();
+const handlers = new AsyncLocalStorage();
 const LOCAL_OWNER_EMAIL = 'local@canvas.local';
 
 /** Fastify onRequest hook (callback style, so the handler chain runs inside the context). */
@@ -35,4 +36,18 @@ export function currentActor() {
     const client = request.client || {};
     const via = [client.appKey && client.appKey !== 'unknown' ? client.appKey : null, client.deviceName || null].filter(Boolean).join('@');
     return via ? { by, via } : { by };
+}
+
+/**
+ * Run `fn` as one rule or hook file. What it writes is logged with that name,
+ * so a reader of the transaction log sees which rule filed a document.
+ * @param {string} handler - rule id, or hook file path relative to the hooks folder
+ */
+export function runAsHandler(handler, fn) {
+    return handlers.run({ handler }, fn);
+}
+
+/** The rule or hook file whose run is making the current write, or null. */
+export function currentHandler() {
+    return handlers.getStore()?.handler ?? null;
 }

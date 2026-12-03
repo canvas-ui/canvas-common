@@ -15,6 +15,8 @@ import { HOOK_EVENTS, HOOK_ACTIONS, CLASSIFIER_SURFACE, HOOK_CONTEXT_API, genera
 import { resolveRuleFiles, loadRuleFile, explainRule } from '../../../runtimes/workspace/services/hooks/rules.js';
 import { resolveHookFiles } from '../../../runtimes/workspace/services/hooks/files.js';
 import { classifyDocument } from '../../../runtimes/workspace/db/classifier.js';
+import { filedTreePaths } from '../../../runtimes/workspace/db/placements.js';
+import { describeDocument } from '../../../runtimes/workspace/services/transactions/index.js';
 
 function sendBackfillError(request, reply, error) {
   const response = new ResponseObject();
@@ -225,7 +227,7 @@ export default async function workspaceHooksRoutes(fastify) {
     onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
     config: { mcp: {
       name: 'hook_run_list',
-      description: 'List automation runs (rules and hook scripts), newest first: handler, event, documents, status, error and per-action results. Filter by rule (handler), by the document it ran on (documentId) or to failures. hook_run_get returns one run with its execution trace; hook_explain says why a rule did or did not match a document.',
+      description: 'List automation runs (rules and hook scripts), newest first: handler, event, documents (id, schema and title), status, error and per-action results. Filter by rule (handler), by the document it ran on (documentId) or to failures. hook_run_get returns one run with its execution trace; hook_explain says why a rule did or did not match a document.',
       args: { ...arg.workspace },
     } },
     schema: {
@@ -249,9 +251,20 @@ export default async function workspaceHooksRoutes(fastify) {
         return reply.code(response.statusCode).send(response.getResponse());
       }
       const { limit, handler, event, eventId, documentId, failed } = request.query || {};
-      const runs = (await runLog.query({ limit, handler, event, eventId, documentId, failed }))
+      const records = await runLog.query({ limit, handler, event, eventId, documentId, failed });
+      // A run record keeps document ids. The list names the documents as they
+      // are now; one that is gone keeps its id alone.
+      const described = new Map();
+      await Promise.all([...new Set(records.flatMap((run) => run.docIds || []))].map(async (id) => {
+        try { described.set(id, describeDocument(await request.workspace.get(id))); } catch { /* deleted since */ }
+      }));
+      const runs = records
         // The list is a table; the trace is per-run detail (GET /runs/:runId).
-        .map(({ trace, ...rest }) => ({ ...rest, ...(Array.isArray(trace) ? { traceLines: trace.length } : {}) }));
+        .map(({ trace, ...rest }) => ({
+          ...rest,
+          documents: (rest.docIds || []).map((id) => ({ id, schema: described.get(id)?.schema, title: described.get(id)?.title })),
+          ...(Array.isArray(trace) ? { traceLines: trace.length } : {}),
+        }));
       const response = new ResponseObject().found(runs, 'Workspace hook runs retrieved successfully', 200, runs.length);
       return reply.code(response.statusCode).send(response.getResponse());
     } catch (error) {
@@ -484,17 +497,9 @@ export default async function workspaceHooksRoutes(fastify) {
         return reply.code(response.statusCode).send(response.getResponse());
       }
 
-      // Explicit body paths simulate a landing; otherwise evaluate against the
-      // document's LIVE placements (same shape backfill uses).
-      const treePaths = {};
-      if (!paths.length) {
-        const placements = await request.workspace.listDocumentPlacements(documentId).catch(() => []);
-        for (const placement of placements) {
-          if (!placement?.paths?.length) { continue; }
-          const key = placement.type === 'context' ? 'context' : placement.tree;
-          treePaths[key] = [...new Set([...(treePaths[key] || []), ...placement.paths])];
-        }
-      }
+      // Explicit body paths simulate a landing; otherwise evaluate against
+      // where the document is filed now, as "apply to existing" does.
+      const treePaths = paths.length ? {} : filedTreePaths(await request.workspace.listDocumentPlacements(documentId).catch(() => []));
       const payload = { id: documentId, document, context: paths.length ? { paths } : null, treePaths };
       const classification = classifyDocument(document, payload);
 

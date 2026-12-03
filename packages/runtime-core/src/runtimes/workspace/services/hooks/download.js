@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import { sanitizeSegment, joinKey, mimeForFilename } from './key-utils.js';
 import { resolveKind, getFetcher } from '../fetchers/index.js';
 import { listFiles } from '../fetchers/lib.js';
+import { filedPaths } from '../../db/placements.js';
 
 /**
  * The `download` rule action: fetch what a link (tab / bookmark / any document
@@ -172,7 +173,7 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     if (!targets.length) {
         for (const placement of await workspace.listDocumentPlacements(doc.id)) {
             if (placement.tree === 'backends') continue;
-            for (const targetPath of placement.paths || []) {
+            for (const targetPath of filedPaths(placement)) {
                 const selector = { tree: placement.treeId, path: targetPath };
                 targets.push({ tree: placement.tree, path: targetPath, selector: placement.type === 'directory'
                     ? { context: null, directory: selector } : { context: selector } });
