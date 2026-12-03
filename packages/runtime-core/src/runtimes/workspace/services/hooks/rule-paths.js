@@ -1,5 +1,39 @@
+import { splitTreeSelector } from '../../db/placements.js';
+
 const QUALIFIERS = { ctx: 'context', dir: 'directory', context: 'context', directory: 'directory' };
 const PATH_KEYS = ['path', 'pathExact', 'eventPathExact'];
+
+/**
+ * A tree path of a rule, parsed. A path that names no tree is a folder of
+ * the directory tree, in a condition and in a destination alike.
+ */
+export function parseRulePath(raw) {
+    const { tree, path } = splitTreeSelector(raw);
+    return { tree: tree || 'directory', path };
+}
+
+/** The same path with its tree written out; a template or a value that is no tree path is returned as it is. */
+export const qualifyRulePath = value => (typeof value === 'string' && value.startsWith('/') ? `dir:${value}` : value);
+
+/**
+ * Tree paths written as in a rule, shaped as the event of a document filed
+ * there carries them: context paths, one directory-type tree, and any
+ * further tree as a plain placement.
+ */
+export function landingSelectors(paths) {
+    const byTree = {};
+    for (const raw of paths) {
+        const { tree, path } = parseRulePath(raw);
+        (byTree[tree] ||= []).push(path || '/');
+    }
+    const { context, ...others } = byTree;
+    const [landed, ...placed] = Object.entries(others);
+    return {
+        context: context ? { paths: context } : null,
+        directory: landed ? { treeName: landed[0], paths: landed[1] } : null,
+        treePaths: Object.fromEntries(placed),
+    };
+}
 
 /** Only tree selectors are transformed; storage folders, prose and templates stay intact. */
 export function mapRulePaths(rule, transform) {
@@ -22,7 +56,7 @@ export function mapRulePaths(rule, transform) {
 export function rulePathMapper(workspace, mode) {
     const indexes = new Map();
     return value => {
-        const match = /^(ctx|dir|context|directory):(.+)$/.exec(value.startsWith('/') ? `ctx:${value}` : value);
+        const match = /^(ctx|dir|context|directory):(.+)$/.exec(qualifyRulePath(value));
         if (!match) return value;
         const [, qualifier, selector] = match;
         if (mode === 'decode' && !selector.startsWith('#')) return value;

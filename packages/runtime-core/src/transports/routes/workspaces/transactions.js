@@ -33,7 +33,7 @@ export default async function workspaceTransactionsRoutes(fastify) {
           handler: { type: 'string', description: 'What one rule or hook file wrote: the rule id or hook file path, as hook_list and hook_run_list name it.' },
           path: { type: 'string', description: 'Tree path prefix. Qualify the tree (ctx:/projects, dir:/Archive, backends:/imap) or give a bare path to match any tree.' },
           documentId: { type: 'integer', minimum: 1, description: 'History of one document.' },
-          q: { type: 'string', description: 'Text anywhere in the entry (title, sender, url, path), case-insensitive.' },
+          q: { type: 'string', description: 'Text anywhere in the entry (title, sender, url, path), case- and accent-insensitive ("nakup" finds "Nákup").' },
         },
       },
     },

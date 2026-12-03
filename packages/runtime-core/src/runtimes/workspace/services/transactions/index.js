@@ -2,6 +2,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { foldSearchText } from '@augmentd-labs/canvas-synapsd/src/utils/search-text.js';
 import { classifyDocument } from '../../db/classifier.js';
 import { currentActor, currentHandler } from '../../runtime/actor.js';
 
@@ -264,14 +265,14 @@ export default class TransactionLog {
      * @param {string} [filter.handler] - rule id or hook file that made the write
      * @param {string} [filter.path] - tree-qualified path prefix (`ctx:/projects`), or a bare path matched in any tree
      * @param {number} [filter.documentId]
-     * @param {string} [filter.q] - case-insensitive text anywhere in the line
+     * @param {string} [filter.q] - case- and accent-insensitive text anywhere in the line
      * @returns {Promise<{ entries: Object[], nextBefore: string|null }>}
      */
     async query({ limit = 100, before, since, until, op, schema, by, handler, path: pathPrefix, documentId, q } = {}) {
         await this.flush();
         const max = Math.min(Math.max(1, Number(limit) || 100), 1000);
         const ops = op ? [op].flat().map(String) : null;
-        const needle = q ? String(q).toLowerCase() : null;
+        const needle = q ? foldSearchText(q) : null;
         const schemaName = schema ? String(schema).replace(/^data\/schema\//, '').toLowerCase() : null;
         const id = documentId != null ? Number(documentId) : null;
         // Cursor `<ts>#<n>`: a bulk write shares one ts, so a page may end inside it;
@@ -311,7 +312,7 @@ export default class TransactionLog {
             for (let i = lines.length - 1; i >= 0; i--) {
                 const raw = lines[i];
                 if (!raw) continue;
-                if (needle && !raw.toLowerCase().includes(needle)) continue;
+                if (needle && !foldSearchText(raw).includes(needle)) continue;
                 let line;
                 try { line = JSON.parse(raw); } catch { continue; }
                 // Files are in time order: nothing older than `since` follows.

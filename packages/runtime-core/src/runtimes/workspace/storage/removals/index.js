@@ -1,4 +1,5 @@
 import { availableLocations } from '@augmentd-labs/canvas-synapsd/src/utils/document-locations.js';
+import { foldSearchText } from '@augmentd-labs/canvas-synapsd/src/utils/search-text.js';
 import { randomUUID } from 'node:crypto';
 import { backendIdentity, normalizeRemovalPolicy } from '../removal-policy.js';
 
@@ -34,7 +35,7 @@ export default class WorkspaceTrashOperations {
             if (!op || (backend && op.source.backend !== backend && op.source.account !== backend && !op.targets.some(t => t.backend === backend))) continue;
             if (view === 'pending' && !['observed', 'pending', 'queued', 'running', 'failed'].includes(op.state)) continue;
             if (view === 'trashed' && !op.targets.some(t => t.trashId && !['restored', 'purged'].includes(t.state))) continue;
-            if (search && !JSON.stringify([op.title, op.source, op.targets]).toLowerCase().includes(search.toLowerCase())) continue;
+            if (search && !foldSearchText(JSON.stringify([op.title, op.source, op.targets])).includes(foldSearchText(search))) continue;
             rows.push(op);
         }
         rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));

@@ -2,6 +2,7 @@ import { availableLocations } from '@augmentd-labs/canvas-synapsd/src/utils/docu
 import { parseDocumentId, parseDocumentIdArray } from '../../../utils/documentId.js';
 import { normalizeSegment } from '../../../utils/backend-documents.js';
 import { parseLocationUrl } from '@augmentd-labs/canvas-synapsd/src/utils/path-helpers.js';
+import { foldSearchText } from '@augmentd-labs/canvas-synapsd/src/utils/search-text.js';
 import { backendIdentity, normalizeRemovalPolicy } from '../storage/removal-policy.js';
 import { TRASH_RETENTION_DAYS } from '../storage/index/contracts.js';
 import Workspace from '../Workspace.js';
@@ -404,9 +405,9 @@ export default class WorkspaceTrash {
                 cursor = page.cursor;
             } while (cursor);
         }
-        const needle = String(search || '').trim().toLowerCase();
+        const needle = foldSearchText(String(search || '').trim());
         const matching = needle
-            ? items.filter((item) => item.name.toLowerCase().includes(needle) || item.from.some((path) => path.toLowerCase().includes(needle)))
+            ? items.filter((item) => foldSearchText(item.name).includes(needle) || item.from.some((path) => foldSearchText(path).includes(needle)))
             : items;
         matching.sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || '')));
         return { items: matching.slice(offset, offset + limit), total: matching.length, retentionDays: TRASH_RETENTION_DAYS };

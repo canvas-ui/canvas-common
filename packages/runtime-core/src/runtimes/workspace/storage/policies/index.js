@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { splitTreeSelector } from '../../db/placements.js';
 
 const POLICY_FILE = 'storage-policies.json';
 const CONTAINER_DRIVERS = new Set(['file']);
@@ -14,13 +15,16 @@ function policyFilePath(workspace) {
     return path.join(workspace.configDir, POLICY_FILE);
 }
 
-/** 'ctx:/a/b' | 'dir:/a' | '/a' → { tree: 'context'|'directory', path: '/a/b', qualified: 'ctx:/a/b' } */
+/**
+ * 'dir:/a' | '/a' | 'ctx:/a/b' → { tree: 'directory'|'context', path: '/a', qualified: 'dir:/a' }.
+ * A path without a tree prefix is a directory-tree folder, as in a rule.
+ */
 export function parsePolicyPath(raw) {
     const value = String(raw || '').trim();
-    const qualifier = value.match(/^([A-Za-z][\w-]*):(?=\/|$)/);
-    const tree = qualifier ? ({ ctx: 'context', context: 'context', dir: 'directory', directory: 'directory' })[qualifier[1]] : 'context';
-    if (!tree) throw badRequest(`Policy path must start with ctx:/ or dir:/ (got "${value}")`);
-    let p = (qualifier ? value.slice(qualifier[0].length) : value).replace(/\/+$/, '');
+    const selector = splitTreeSelector(value);
+    const tree = selector.tree || 'directory';
+    if (tree !== 'context' && tree !== 'directory') throw badRequest(`Policy path must start with ctx:/ or dir:/ (got "${value}")`);
+    let p = selector.path.replace(/\/+$/, '');
     if (!p.startsWith('/')) p = `/${p}`;
     if (p === '/' || p.split('/').some((seg) => seg === '.' || seg === '..') || p.includes('{{')) {
         throw badRequest(`Policy path must name a folder below the tree root (got "${value}")`);

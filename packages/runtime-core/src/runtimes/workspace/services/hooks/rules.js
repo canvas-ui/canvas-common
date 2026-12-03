@@ -1,4 +1,4 @@
-import { mapRulePaths, rulePathMapper } from './rule-paths.js';
+import { mapRulePaths, rulePathMapper, parseRulePath, qualifyRulePath } from './rule-paths.js';
 'use strict';
 
 import fs from 'fs';
@@ -165,9 +165,9 @@ const WHEN_CHECKS = {
     // the file itself changed" instead of re-running on every re-filing.
     reason: (c, matcher) => Boolean(matcher) && asArray(matcher).includes(c.reason),
     schema: (c, matcher) => asArray(matcher).some((s) => c.isSchema(s)),
-    path: (c, matcher) => asArray(matcher).some((p) => c.inPath(p)),
-    pathExact: (c, matcher) => asArray(matcher).some((p) => c.pathMatches(p).some((match) => match.rel === '')),
-    eventPathExact: (c, matcher) => asArray(matcher).some((p) => c.eventPathMatches(p).some((match) => match.rel === '')),
+    path: (c, matcher) => asArray(matcher).some((p) => c.inPath(qualifyRulePath(p))),
+    pathExact: (c, matcher) => asArray(matcher).some((p) => c.pathMatches(qualifyRulePath(p)).some((match) => match.rel === '')),
+    eventPathExact: (c, matcher) => asArray(matcher).some((p) => c.eventPathMatches(qualifyRulePath(p)).some((match) => match.rel === '')),
     url: (c, matcher) => asArray(matcher).some((u) => matchUrl(c, u)),
     from: (c, matcher) => asArray(matcher).some((f) => matchText(c.from, f)),
     // Any To/Cc recipient matches (substring or {equals|contains|startsWith|regex}).
@@ -264,20 +264,6 @@ export function interpolate(template, scope) {
     });
 }
 
-// A link target is a context-tree path by default; a 'tree:' qualifier picks
-// another tree by its actual name: 'ctx:'/'context:' (explicit context),
-// 'dir:'/'directory:' (the directory tree), or any directory-type tree such
-// as 'backends:/github/x'. Note the backends mirror itself is read-only for
-// rules — 'backends:' works in path CONDITIONS, but as a link/unlink target
-// the workspace guard refuses it (the run log shows the error).
-function parseLinkTarget(raw) {
-    const value = String(raw || '');
-    const qualifier = value.match(/^([A-Za-z][\w-]*):(?=\/|$)/);
-    if (!qualifier) { return { tree: 'context', path: value }; }
-    const tree = ({ ctx: 'context', dir: 'directory' })[qualifier[1]] || qualifier[1];
-    return { tree, path: value.slice(qualifier[0].length) || '/' };
-}
-
 // A parsed target as the transaction log and the run log write it: ctx:/a, dir:/a, <tree>:/a.
 function qualifiedTarget(target) {
     const prefix = ({ context: 'ctx', directory: 'dir' })[target.tree] || target.tree;
@@ -305,7 +291,7 @@ async function handleActionOutput(text, output, { context, scope, workspace, log
     if (!text || !output || typeof output !== 'object') { return; }
 
     if (output.note && typeof output.note === 'object' && output.note.path) {
-        const target = parseLinkTarget(interpolate(String(output.note.path), scope));
+        const target = parseRulePath(interpolate(String(output.note.path), scope));
         const title = interpolate(String(output.note.title || scope.rule?.description || `Automation output (${label})`), scope);
         const note = await context.insert(
             { schema: 'data/schema/note', data: { title, content: String(text) } },
@@ -354,7 +340,7 @@ async function writeOutputFile(text, fileSpec, { context, scope, workspace, logg
     }
 
     if (fileSpec.insert) {
-        const target = parseLinkTarget(interpolate(String(fileSpec.insert), scope));
+        const target = parseRulePath(interpolate(String(fileSpec.insert), scope));
         const doc = {
             schema: 'data/schema/file',
             checksumArray: location.checksum ? [`sha256/${location.checksum}`] : [],
@@ -474,14 +460,18 @@ function resolveTargetPaths(action, scope) {
 }
 
 const ACTIONS = {
-    // Link the document to tree paths, optionally with feature tags. Paths
-    // default to the context tree; 'dir:/path' targets the directory tree.
+    // Link the document to tree paths, optionally with feature tags. A path
+    // is a directory-tree folder unless it names a tree (`parseRulePath`):
+    // 'ctx:/path' for the context tree, '<name>:/path' for another one. The
+    // backends mirror is read-only for rules: 'backends:' works in path
+    // CONDITIONS, but as a link/unlink target the workspace guard refuses it
+    // (the run log shows the error).
     // emitEvent:false so the resulting membership change can't re-trigger rules.
     async link(action, { workspace, doc, scope, logger, provenance }) {
         if (!doc?.id) { return; }
         const targets = [];
         for (const rawPath of resolveTargetPaths(action, scope)) {
-            const target = parseLinkTarget(rawPath);
+            const target = parseRulePath(rawPath);
             const selector = target.tree !== 'context'
                 ? { directory: directorySelector(target) }
                 : { context: workspace.getContextTreeSelector(target.path) };
@@ -682,7 +672,7 @@ const ACTIONS = {
      * result as a file document next to the link. See download.js.
      */
     async download(action, args) {
-        return download(action, { ...args, helpers: { interpolate, expandKeyTemplate, parseLinkTarget, directorySelector } });
+        return download(action, { ...args, helpers: { interpolate, expandKeyTemplate, directorySelector } });
     },
 
     async extractAttachments(action, args) {
@@ -774,7 +764,7 @@ const ACTIONS = {
         if (!doc?.id) { return; }
         const targets = [];
         for (const rawPath of resolveTargetPaths(action, scope)) {
-            const target = parseLinkTarget(rawPath);
+            const target = parseRulePath(rawPath);
             const selector = target.tree !== 'context'
                 ? { directory: directorySelector(target) }
                 : { context: workspace.getContextTreeSelector(target.path) };
@@ -962,7 +952,7 @@ export function resolveRuleMatch(rule, context) {
 
 function matchedPath(rule, context) {
     const eventExact = rule?.when?.eventPathExact !== undefined;
-    const prefixes = asArray(rule?.when?.eventPathExact || rule?.when?.pathExact || rule?.when?.path || []).filter(Boolean);
+    const prefixes = asArray(rule?.when?.eventPathExact || rule?.when?.pathExact || rule?.when?.path || []).filter(Boolean).map(qualifyRulePath);
     if (!prefixes.length || typeof context?.classify !== 'function') { return null; }
     let c;
     try { c = context.classify(); } catch { return null; }

@@ -1,4 +1,4 @@
-import { isRuleFile, transformRuleFile, mapRulePaths, rulePathMapper } from '../../../runtimes/workspace/services/hooks/rule-paths.js';
+import { isRuleFile, transformRuleFile, mapRulePaths, rulePathMapper, landingSelectors } from '../../../runtimes/workspace/services/hooks/rule-paths.js';
 'use strict';
 
 import { runBackfillBatch, BackfillRequestError, BACKFILL_MAX_LIMIT, BACKFILL_JOB_LIMIT } from '../../../runtimes/workspace/services/hooks/backfill.js';
@@ -479,7 +479,7 @@ export default async function workspaceHooksRoutes(fastify) {
         properties: {
           documentId: { type: 'integer', description: 'Numeric document id.' },
           event: { type: 'string', default: 'document.inserted', description: 'Event to evaluate against (default document.inserted).' },
-          paths: { type: 'array', items: { type: 'string' }, description: 'Simulate the document landing at these tree paths (e.g. ctx:/inbox) instead of its current placements.' },
+          paths: { type: 'array', items: { type: 'string' }, description: 'Simulate the document landing at these tree paths instead of its current placements: dir:/Inbox, ctx:/inbox, backends:/imap/account/INBOX. A path without a tree prefix is a directory-tree folder, as in a rule.' },
         },
       },
     },
@@ -499,8 +499,9 @@ export default async function workspaceHooksRoutes(fastify) {
 
       // Explicit body paths simulate a landing; otherwise evaluate against
       // where the document is filed now, as "apply to existing" does.
-      const treePaths = paths.length ? {} : filedTreePaths(await request.workspace.listDocumentPlacements(documentId).catch(() => []));
-      const payload = { id: documentId, document, context: paths.length ? { paths } : null, treePaths };
+      const payload = paths.length
+        ? { id: documentId, document, ...landingSelectors(paths) }
+        : { id: documentId, document, context: null, treePaths: filedTreePaths(await request.workspace.listDocumentPlacements(documentId).catch(() => [])) };
       const classification = classifyDocument(document, payload);
 
       const rules = [];

@@ -7,6 +7,7 @@ import { sanitizeSegment, joinKey, mimeForFilename } from './key-utils.js';
 import { resolveKind, getFetcher } from '../fetchers/index.js';
 import { listFiles } from '../fetchers/lib.js';
 import { filedPaths } from '../../db/placements.js';
+import { parseRulePath } from './rule-paths.js';
 
 /**
  * The `download` rule action: fetch what a link (tab / bookmark / any document
@@ -135,7 +136,7 @@ function sha256(file) {
 // ── The action ───────────────────────────────────────────────────────────────
 
 async function downloadUnlocked(action, { workspace, doc, context, scope, logger, provenance, helpers, fetchers = {} }) {
-    const { interpolate, expandKeyTemplate, parseLinkTarget, directorySelector } = helpers;
+    const { interpolate, expandKeyTemplate, directorySelector } = helpers;
     if (!doc?.id) { logger.debug('rule download: event carries no document, skipping'); return; }
     if (doc.schema === 'data/schema/file') return { status: 'skipped', error: 'Already a downloaded file' };
     if ((scope.rule?.when?.path || scope.rule?.when?.pathExact || scope.rule?.when?.eventPathExact) && !scope.match) {
@@ -159,7 +160,7 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     }
 
     const targets = action.insert
-        ? (Array.isArray(action.insert) ? action.insert : [action.insert]).map((p) => parseLinkTarget(interpolate(String(p), scope)))
+        ? (Array.isArray(action.insert) ? action.insert : [action.insert]).map((p) => parseRulePath(interpolate(String(p), scope)))
         : [];
     if (!targets.length) {
         const c = typeof context?.classify === 'function' ? context.classify() : null;

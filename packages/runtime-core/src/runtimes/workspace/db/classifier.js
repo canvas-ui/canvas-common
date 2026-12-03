@@ -1,5 +1,7 @@
 'use strict';
 
+import { splitTreeSelector } from './placements.js';
+
 /**
  * Document classifier: pure, synchronous helpers shared by workspace hooks,
  * the declarative hook rules engine and embedding input resolution.
@@ -321,14 +323,9 @@ class Classification {
 
     pathMatches(prefix, treePaths = this.treePaths) {
         if (!prefix) { return []; }
-        let raw = String(prefix);
-        const qualifier = raw.match(/^([A-Za-z][\w-]*):(?=\/|$)/);
-        let trees = Object.keys(treePaths);
-        if (qualifier) {
-            trees = [({ ctx: 'context', dir: 'directory' })[qualifier[1]] || qualifier[1]];
-            raw = raw.slice(qualifier[0].length);
-        }
-        const target = raw.replace(/\/+$/, '') || '/';
+        const selector = splitTreeSelector(prefix);
+        const trees = selector.tree ? [selector.tree] : Object.keys(treePaths);
+        const target = selector.path.replace(/\/+$/, '') || '/';
         const out = [];
         for (const tree of trees) {
             for (const p of treePaths[tree] || []) {

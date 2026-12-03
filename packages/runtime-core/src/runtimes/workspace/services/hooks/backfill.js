@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { explainRule } from './rules.js';
 import { classifyDocument, normalizeSchemaId } from '../../db/classifier.js';
 import { filedTreePaths } from '../../db/placements.js';
+import { parseRulePath } from './rule-paths.js';
 
 // Hard ceiling on one batch; the webui's batch size knob goes up to this.
 export const BACKFILL_MAX_LIMIT = 10000;
@@ -27,11 +28,8 @@ export function requireBackfillRule(hooks, ruleId) {
 // Directory membership is node-exact unless recursive is explicitly requested.
 export async function discoverBackfillDocuments(workspace, { paths = [], recursive = true, schemas = [], limit = 100, offset = 0 } = {}) {
     const selectors = paths.length ? paths.map((raw) => {
-        const value = String(raw || '');
-        const qualifier = value.match(/^([A-Za-z][\w-]*):(?=\/|$)/);
-        const tree = qualifier ? (({ ctx: 'context', dir: 'directory' })[qualifier[1]] || qualifier[1]) : 'context';
-        const path = (qualifier ? value.slice(qualifier[0].length) : value) || '/';
-        return tree === 'context' ? { context: path } : { directory: { tree, path, recursive } };
+        const { tree, path } = parseRulePath(raw);
+        return tree === 'context' ? { context: path || '/' } : { directory: { tree, path: path || '/', recursive } };
     }) : [{}];
     const featureSets = schemas.length ? schemas.map((key) => [key]) : [null];
     const single = selectors.length * featureSets.length === 1;
@@ -99,9 +97,8 @@ export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'd
 
     // A `path` condition scopes discovery to the documents actually filed
     // under those prefixes, so a rule on `/To Read` reaches its own folder
-    // however large the index is. Same qualifier grammar as the matcher:
-    // bare / ctx: = context tree, dir: = directory tree, any other `name:` =
-    // that tree.
+    // however large the index is. Same grammar as the matcher
+    // (`parseRulePath`).
     const sourcePaths = rule?.when?.pathExact ?? rule?.when?.path;
     const rulePaths = sourcePaths ? (Array.isArray(sourcePaths) ? sourcePaths : [sourcePaths]) : [];
     let page;

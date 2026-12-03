@@ -144,8 +144,8 @@ to `PATH`/`HOME`/`LANG` plus `CANVAS_EVENT`, `CANVAS_EVENT_ID`,
 `CANVAS_WORKSPACE`, `CANVAS_WORK_DIR` (a per-run scratch dir under `var/tmp`,
 also the cwd — cleaned after a successful captured run, swept after 24h
 otherwise); the full JSON event envelope arrives on stdin; `timeout` (ms,
-captured mode, default 60000, max 600000) is configurable per action. Link/unlink paths target the context tree by default;
-`dir:/a/b` targets the directory tree. Add `"recursive": true` to a
+captured mode, default 60000, max 600000) is configurable per action. Link/unlink paths are
+directory-tree folders; `ctx:/a/b` targets the context tree. Add `"recursive": true` to a
 link/unlink to keep the sub-folders below the rule's `path` prefix: with
 `"path": "backends:/workspace/home/foo"` and `"paths": ["dir:/bar"]`, a file
 mirrored at `/workspace/home/foo/a/b` is filed into `dir:/bar/a/b` (one

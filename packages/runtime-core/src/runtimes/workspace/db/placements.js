@@ -1,5 +1,22 @@
 'use strict';
 
+const TREE_ALIASES = { ctx: 'context', dir: 'directory' };
+
+/**
+ * A tree path as rules, hooks and the automation API write it: `ctx:/a` for
+ * the context tree, `dir:/a` for the directory tree, `<tree name>:/a` for any
+ * other tree (`backends:/imap/…`), or `/a` with no tree named. `tree` is null
+ * for the last form, and the reader decides what that selects: a rule reads
+ * it as the directory tree (`services/hooks/rule-paths.js`), a classifier
+ * predicate as any tree.
+ */
+export function splitTreeSelector(raw) {
+    const value = String(raw || '');
+    const qualifier = value.match(/^([A-Za-z][\w-]*):(?=\/|$)/);
+    if (!qualifier) { return { tree: null, path: value }; }
+    return { tree: TREE_ALIASES[qualifier[1]] || qualifier[1], path: value.slice(qualifier[0].length) || '/' };
+}
+
 /**
  * Where a document is filed in one tree, from a `listDocumentPlacements`
  * entry.
