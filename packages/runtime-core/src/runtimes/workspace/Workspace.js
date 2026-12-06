@@ -40,6 +40,7 @@ import WorkspaceDbMaintenance from './db/WorkspaceDbMaintenance.js';
 import WorkspaceBackups from './storage/WorkspaceBackups.js';
 import HookService from './services/hooks/index.js';
 import TransactionLog from './services/transactions/index.js';
+import WorkspaceManifest from './services/manifest/index.js';
 import { getCaptureConfig, saveCaptureConfig, checkCaptureService, capturePage } from './services/capture.js';
 import WorkspaceDotfiles from './services/dotfile/index.js';
 
@@ -85,6 +86,7 @@ class Workspace extends EventEmitter {
     get dbMaintenance() { return this.#runtime.dbMaintenance; }
     get hooks() { return this.#runtime.hooks; }
     get transactions() { return this.#runtime.transactions; }
+    get manifest() { return this.#runtime.manifest; }
     get dotfiles() { return this.#runtime.dotfiles; }
     get devices() { return this.#runtime.devices; }
     get uploads() {
@@ -159,6 +161,7 @@ class Workspace extends EventEmitter {
         // `host` carries hub capabilities (agents, messaging) to hooks.
         this.#runtime.hooks = new HookService({ workspace: this, host: options.host });
         this.#runtime.transactions = new TransactionLog({ workspace: this });
+        this.#runtime.manifest = new WorkspaceManifest(this, this.#runtime);
     }
     get status() { return this.#runtime.state.status; }
     get runtimeDiagnostics() { return this.#runtime.operations.snapshot(); }
@@ -265,8 +268,9 @@ class Workspace extends EventEmitter {
                 // Every synapsd write shares one lock, so a 2 ms paste can wait
                 // seconds behind ingest/embedding work. Name the holders when it
                 // does (CANVAS_SLOW_WRITE_MS, default 1000).
-                // Every committed document write, for the transaction log.
-                onJournal: (entry) => this.#runtime.transactions.record(entry),
+                // Every committed document write, for the transaction log and
+                // the manifest kept beside the content store.
+                onJournal: (entry) => { this.#runtime.transactions.record(entry); this.#runtime.manifest.record(entry); },
                 slowWriteMs: Number(process.env.CANVAS_SLOW_WRITE_MS) || 1000,
                 onSlowWrite: (report) => this.#runtime.state.logger.warn({ workspaceId: this.id, ...report }, report.pending
                     ? 'Synapsd write still pending' : 'Slow synapsd write completed'),
@@ -325,6 +329,9 @@ class Workspace extends EventEmitter {
             this.#runtime.contacts.startContactExtraction();
 
             this.backups.schedule();
+            // The workspace runs without it: a store that cannot take the
+            // manifest is reported, and the next start tries again.
+            await this.#runtime.manifest.start().catch((err) => this.#runtime.state.logger.error({ workspaceId: this.id, err }, 'Workspace manifest could not be started'));
             stage('ready');
             this.emit('started', { id: this.id });
             this.#runtime.hooks.backfillJobs.resume().catch((err) => this.#runtime.state.logger.warn({ workspaceId: this.id, error: err.message }, 'Backfill resume failed'));
@@ -336,6 +343,7 @@ class Workspace extends EventEmitter {
             this.#runtime.inference.unregisterInferd();
             await this.#runtime.hooks.pause();
             await Promise.allSettled([...this.#runtime.state.embedEligibilityPending]);
+            await this.#runtime.manifest.stop().catch(() => {});
             this.#unbindRuntimeEvents();
             try { await this.#runtime.state.db?.shutdown(); } catch { /* continue cleanup */ }
             this.#runtime.state.db = null;
@@ -367,6 +375,7 @@ class Workspace extends EventEmitter {
             if (this.#runtime.state.db) {
                 this.#unbindRuntimeEvents();
                 // Queued entries name documents by id: write them while the database can still be read.
+                await this.#runtime.manifest.stop();
                 this.#runtime.transactions.stop();
                 await this.#runtime.transactions.flush();
                 await this.#runtime.state.db.shutdown();

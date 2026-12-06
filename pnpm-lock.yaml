@@ -16,7 +16,7 @@ importers:
         version: link:packages/protocol
       '@augmentd-labs/canvas-synapsd':
         specifier: github:canvas-ui/canvas-synapsd#main
-        version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/f10420568f532d395e9de7643784229cd35dbc40(@types/node@26.6.4)
+        version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/97d16ff6ded3a67d59ff87969df5098618fdea98(@types/node@26.6.4)
       '@augmentd-labs/canvas-web':
         specifier: ^2.30.6
         version: 2.30.6
@@ -46,7 +46,7 @@ importers:
         version: 3.0.3
       canvas-stored:
         specifier: github:canvas-ui/canvas-stored#main
-        version: https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/b187aad1e73ca420a427e1fbed32d21d411ede3f
+        version: https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/76250e31616d3101573e7052d96a644b461787f3
       compression:
         specifier: ^1.8.2
         version: 1.8.2
@@ -167,7 +167,7 @@ importers:
         version: link:../protocol
       '@augmentd-labs/canvas-synapsd':
         specifier: github:canvas-ui/canvas-synapsd#main
-        version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/f10420568f532d395e9de7643784229cd35dbc40(@types/node@26.6.4)
+        version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/97d16ff6ded3a67d59ff87969df5098618fdea98(@types/node@26.6.4)
       '@augmentd-labs/canvas-web':
         specifier: ^2.30.6
         version: 2.30.6
@@ -194,7 +194,7 @@ importers:
         version: 3.0.3
       canvas-stored:
         specifier: github:canvas-ui/canvas-stored#main
-        version: https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/b187aad1e73ca420a427e1fbed32d21d411ede3f
+        version: https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/76250e31616d3101573e7052d96a644b461787f3
       compression:
         specifier: ^1.8.2
         version: 1.8.2
@@ -327,7 +327,7 @@ importers:
         version: link:../../packages/protocol
       canvas-stored:
         specifier: github:canvas-ui/canvas-stored#main
-        version: https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/b187aad1e73ca420a427e1fbed32d21d411ede3f
+        version: https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/76250e31616d3101573e7052d96a644b461787f3
       fastify:
         specifier: ^4.29.1
         version: 4.29.1
@@ -367,8 +367,8 @@ packages:
       zod:
         optional: true
 
-  '@augmentd-labs/canvas-synapsd@https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/f10420568f532d395e9de7643784229cd35dbc40':
-    resolution: {tarball: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/f10420568f532d395e9de7643784229cd35dbc40}
+  '@augmentd-labs/canvas-synapsd@https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/97d16ff6ded3a67d59ff87969df5098618fdea98':
+    resolution: {tarball: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/97d16ff6ded3a67d59ff87969df5098618fdea98}
     version: 3.31.0
     engines: {node: '>=22.0.0'}
 
@@ -1613,8 +1613,8 @@ packages:
     resolution: {integrity: sha512-L28STB170nwWS63UjtlEOE3dldQApaJXZkOI1uMFfzf3rRuPegHaHesyee+YxQ+W6SvRDQV6UrdOdRiR153wJg==}
     engines: {node: '>=6'}
 
-  canvas-stored@https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/b187aad1e73ca420a427e1fbed32d21d411ede3f:
-    resolution: {tarball: https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/b187aad1e73ca420a427e1fbed32d21d411ede3f}
+  canvas-stored@https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/76250e31616d3101573e7052d96a644b461787f3:
+    resolution: {tarball: https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/76250e31616d3101573e7052d96a644b461787f3}
     version: 1.24.0
     engines: {node: '>=22.0.0'}
 
@@ -3248,7 +3248,7 @@ snapshots:
     optionalDependencies:
       zod: 3.25.76
 
-  '@augmentd-labs/canvas-synapsd@https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/f10420568f532d395e9de7643784229cd35dbc40(@types/node@26.6.4)':
+  '@augmentd-labs/canvas-synapsd@https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/97d16ff6ded3a67d59ff87969df5098618fdea98(@types/node@26.6.4)':
     dependencies:
       '@lancedb/lancedb': 0.40.0(@types/node@26.6.4)(apache-arrow@18.1.0)
       apache-arrow: 18.1.0
@@ -4630,7 +4630,7 @@ snapshots:
 
   camelcase@5.3.1: {}
 
-  canvas-stored@https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/b187aad1e73ca420a427e1fbed32d21d411ede3f:
+  canvas-stored@https://codeload.github.com/canvas-ui/canvas-stored/tar.gz/76250e31616d3101573e7052d96a644b461787f3:
     dependencies:
       '@aws-sdk/client-s3': 3.1152.0
       cacache: 20.0.4

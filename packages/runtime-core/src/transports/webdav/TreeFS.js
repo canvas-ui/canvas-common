@@ -2,10 +2,11 @@
 
 import path from 'path';
 import {
-    applyBodyToDoc, collectDocuments, docEntries, docName, fileDocumentFromBlob, fileEntry,
+    applyBodyToDoc, collectDocuments, docEntries, fileDocumentFromBlob, fileEntry,
     findDocumentByName, httpError, inferDocFromFile, LIST_BUDGET, norm,
     renamedRecord, resolveDocContent,
 } from './vfs-shared.js';
+import { docName } from '../../runtimes/workspace/db/document-names.js';
 import Workspace from '../../runtimes/workspace/Workspace.js';
 import { createLogger } from '../../utils/log.js';
 

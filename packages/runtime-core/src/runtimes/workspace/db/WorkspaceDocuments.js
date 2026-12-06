@@ -122,7 +122,7 @@ export default class WorkspaceDocuments {
         // A re-put of identical content resolves to the SAME document by
         // checksum, so this is also the path a copy-then-delete move takes.
         if (!allowBackendsWrite && (context != null || directory != null)) await this.#runtime.trash.untrashOnLink(result).catch(() => {});
-        if (record?.locations?.length) { this.#runtime.state.storedIndex?.writeSidecars([result]); this.#runtime.state.storedIndex?.releaseLocalCopies([result]); }
+        if (record?.locations?.length) this.#runtime.state.storedIndex?.releaseLocalCopies([result]);
         return result;
     }
 
@@ -336,7 +336,6 @@ export default class WorkspaceDocuments {
             : null);
         localIndexes.forEach((index, i) => { out[index] = Array.isArray(localIds) ? localIds[i] : null; });
         const withBytes = out.filter((entry, index) => entry && list[index]?.locations?.length).map((entry) => entry.id ?? entry);
-        this.#runtime.state.storedIndex?.writeSidecars(withBytes);
         this.#runtime.state.storedIndex?.releaseLocalCopies(withBytes);
         return out;
     }
@@ -574,17 +573,7 @@ export default class WorkspaceDocuments {
      * provenance.
      */
     async listDocumentPlacements(id) {
-        const docId = parseDocumentId(id, 'Document ID');
-        const db = this.#runtime.getActiveDb();
-        const placements = [];
-        for (const tree of await this.#workspace.listTrees()) {
-            if (!tree) { continue; }
-            const paths = await this.#workspace.listDocumentTreeMemberships(docId, tree.id);
-            const placement = { tree: tree.name, treeId: tree.id, type: tree.type, paths };
-            if (tree.type === Workspace.CONTEXT_TYPE) { placement.layers = await db.listDocumentContextLayers(docId, tree.id); }
-            placements.push(placement);
-        }
-        return placements;
+        return await this.#runtime.getActiveDb().listDocumentPlacements(parseDocumentId(id, 'Document ID'));
     }
 
     // ─────────────────────────────────────────────────────────────────────────

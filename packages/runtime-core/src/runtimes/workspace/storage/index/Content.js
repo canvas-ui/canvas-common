@@ -10,7 +10,6 @@ const BACKFILL_BATCH = 20;
 export default class Content {
     #index;
     #runtime;
-    #sidecars = new Set();
     #backfills = new Map();
     constructor(index, runtime) { this.#index = index; this.#runtime = runtime; }
 
@@ -70,40 +69,6 @@ export default class Content {
             }
         }
         return out;
-    }
-
-    /**
-     * Write the sidecar of every blob these documents keep in a CAS bucket
-     * with `sidecar: true`: the document without what only this index knows
-     * (locations, features, timelines, row version). Written once per blob
-     * and removed with it; a later edit of the document does not rewrite it.
-     * Runs in the background and reports failures to the log.
-     */
-    writeSidecars(ids = []) {
-        const stored = this.#runtime.state.stored;
-        const stores = (this.#runtime.state.getCasStores?.() || []).filter((name) => this.#runtime.state.dataBackends[name]?.sidecar === true);
-        if (!stored || !stores.length || !ids.length) return;
-        const task = (async () => {
-            for (const id of ids) {
-                const doc = await this.#runtime.state.getDb().getDocument(Number(id)).catch(() => null);
-                if (!doc?.locations?.length) continue;
-                const { locations, features: _features, timelines: _timelines, version: _version, orphanedAt: _orphanedAt, ...sidecar } = typeof doc.toJSON === 'function' ? doc.toJSON() : doc;
-                // File name, type and size recorded with the locations (the
-                // same file wherever it is kept).
-                const file = Object.assign({}, ...(locations || []).map((location) => location?.metadata || {}));
-                if (Object.keys(file).length) sidecar.file = file;
-                for (const location of locations || []) {
-                    const parsed = typeof location?.url === 'string' ? parseLocationUrl(location.url) : null;
-                    const backend = parsed?.scheme === 'stored' && stores.includes(parsed.backend) ? stored.getBackend(parsed.backend) : null;
-                    // One writer per blob: the insert and the upload report the same document.
-                    if (!backend?.writeSidecar || this.#sidecars.has(location.url)) continue;
-                    this.#sidecars.add(location.url);
-                    try { await backend.writeSidecar(parsed.key, sidecar); }
-                    finally { this.#sidecars.delete(location.url); }
-                }
-            }
-        })().catch((error) => this.#runtime.state.logger.warn({ workspaceId: this.#runtime.state.workspaceId, error: error.message }, 'Blob sidecar was not written'));
-        this.#runtime.state.operations.run?.('content.writeSidecars', () => task);
     }
 
     /**

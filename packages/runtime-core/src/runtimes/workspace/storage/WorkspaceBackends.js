@@ -216,7 +216,6 @@ export default class WorkspaceBackends {
                     // 'cas': content-addressed blobs only, every workspace blob is
                     // uploaded here. 'path': objects under chosen folders and names.
                     mode: status.mode === 'cas' ? 'cas' : 'path',
-                    sidecar: status.sidecar === true,
                 } : {}),
                 // A share: `mode` is what the machine holding the folder allows
                 // ('ro'), `online` whether it is connected, `source` what it
@@ -553,7 +552,7 @@ export default class WorkspaceBackends {
             if (!['cas', 'path'].includes(input.mode)) throw new Error("mode must be 'cas' or 'path'");
             patch.mode = input.mode;
         }
-        for (const key of ['forcePathStyle', 'scanOnStart', 'watch', 'readOnly', 'permanentDelete', 'enabled', 'sidecar']) {
+        for (const key of ['forcePathStyle', 'scanOnStart', 'watch', 'readOnly', 'permanentDelete', 'enabled']) {
             if (!(key in input)) continue;
             if (typeof input[key] !== 'boolean') throw new Error(`${key} must be a boolean`);
             patch[key] = input[key];
@@ -568,7 +567,7 @@ export default class WorkspaceBackends {
         if (merged.mode === 'cas') {
             // Nothing to list in a CAS bucket: no scans, no polling.
             if (patch.scanOnStart === true || patch.watch === true) throw new Error('A CAS-mode bucket holds blobs only; it is not scanned or watched');
-        } else if (patch.sidecar === true) throw new Error('Sidecars are written for CAS-mode buckets only');
+        }
         return patch;
     }
 

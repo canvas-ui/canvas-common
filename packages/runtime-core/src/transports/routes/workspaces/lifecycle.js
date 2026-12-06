@@ -67,6 +67,44 @@ export default async function workspaceLifecycleRoutes(fastify, _options) {
     }
   });
 
+  const manifestOwner = async (request, reply) => {
+    if (request.resourceToken || !request.workspaceAccess?.isOwner) {
+      return reply.code(403).send({ message: 'Only the workspace owner can manage the workspace manifest' });
+    }
+  };
+  // The manifest kept beside the content store: its snapshots, journal and
+  // the buckets it was uploaded to.
+  fastify.get('/manifest', {
+    onRequest: [fastify.authenticate, requireWorkspaceAdmin(), manifestOwner],
+  }, async request => new ResponseObject().found(await request.workspace.manifest.status(), 'Workspace manifest').getResponse());
+
+  // Write a snapshot now. Answers with the job; GET /manifest shows it finish.
+  fastify.post('/manifest', {
+    onRequest: [fastify.authenticate, requireWorkspaceAdmin(), manifestOwner],
+    schema: { body: { type: 'object', additionalProperties: false, properties: {} } },
+  }, async (request, reply) => {
+    try {
+      const job = request.workspace.manifest.snapshot({ reason: 'manual' });
+      return reply.code(202).send(new ResponseObject().success(job, 'Manifest snapshot started', 202).getResponse());
+    } catch (error) {
+      return reply.code(error.statusCode || 500).send({ message: error.message });
+    }
+  });
+
+  // When snapshots are written: `{ enabled?, onStart?, intervalHours?, journalLimitMb?, whenStale?, keep? }`;
+  // `intervalHours` and `journalLimitMb` take null for off.
+  // Applies at once and answers with the status.
+  fastify.put('/manifest', {
+    onRequest: [fastify.authenticate, requireWorkspaceAdmin(), manifestOwner],
+    schema: { body: { type: 'object' } },
+  }, async (request, reply) => {
+    try {
+      return new ResponseObject().updated(await request.workspace.manifest.configure(request.body), 'Workspace manifest settings updated').getResponse();
+    } catch (error) {
+      return reply.code(error.statusCode || 500).send({ message: error.message });
+    }
+  });
+
   async function resolveWorkspaceId(request, reply) {
     const identifier = request.params.id;
     const userId = request.user.id;

@@ -259,7 +259,7 @@ export class WorkspaceStoredIndex {
     async #applyLocationAdd(payload, attempt = 0) {
         const docId = await this.#runtime.projection.applyLocationChange(payload);
         const cas = this.#runtime.state.getCasStores?.().includes(payload?.location?.backend);
-        if (docId && cas) { this.writeSidecars([docId]); this.releaseLocalCopies([docId]); }
+        if (docId && cas) this.releaseLocalCopies([docId]);
         const delay = [5_000, 60_000, 600_000][attempt];
         if (docId || !delay || !cas) return docId;
         const timer = setTimeout(() => {
@@ -358,7 +358,6 @@ export class WorkspaceStoredIndex {
     persistBlob(...args) { return this.#runtime.content.persistBlob(...args); }
     statBlobByChecksum(...args) { return this.#runtime.content.statBlobByChecksum(...args); }
     withCasLocations(...args) { return this.#runtime.content.withCasLocations(...args); }
-    writeSidecars(...args) { return this.#runtime.content.writeSidecars(...args); }
     releaseLocalCopies(...args) { return this.#runtime.content.releaseLocalCopies(...args); }
     backfillCasStore(...args) { return this.#runtime.content.backfillCasStore(...args); }
     applyBackendConfig(...args) { return this.#runtime.backends.applyBackendConfig(...args); }
