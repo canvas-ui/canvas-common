@@ -10,6 +10,7 @@ import nodemailer from 'nodemailer';
 import { env } from '../../env.js';
 import { writePrivateJsonSync } from '../../utils/private-file.js';
 import { userStatePath } from '../../hub/users/lib/paths.js';
+import { operatorOf } from './auth-config.js';
 
 import Jim from '../../utils/jim/index.js';
 
@@ -1084,6 +1085,11 @@ class AuthService {
    */
   areRegistrationsAllowed() {
     return this.#readAuthConfig()?.allowUserRegistrations !== false; // default true if missing
+  }
+
+  /** Who runs this server ({ name, email }), for the privacy policy and terms pages. */
+  getOperator() {
+    return operatorOf(this.#readAuthConfig());
   }
 
   /**

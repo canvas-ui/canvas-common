@@ -3,6 +3,7 @@
 import authService from './service.js';
 import imapAuthStrategy from './imap-strategy.js';
 import ldapAuthStrategy from './ldap-strategy.js';
+import { SOCIAL_PROVIDERS, isSocialProvider } from './social-strategy.js';
 import createError from '@fastify/error';
 import { authService as _authService } from './service.js';
 import _ResponseObject from '../ResponseObject.js';
@@ -690,8 +691,9 @@ export async function login(email, password, userManager, strategy = 'auto') {
     return { user, authMethod: 'local' };
   }
 
-  if (strategy === 'google') {
-    throw new InvalidCredentialsError('This account signs in with Google — use the "Sign in with Google" button');
+  if (isSocialProvider(strategy)) {
+    const { label } = SOCIAL_PROVIDERS[strategy];
+    throw new InvalidCredentialsError(`This account signs in with ${label}: use the "Continue with ${label}" button`);
   }
 
   throw new InvalidCredentialsError('No valid authentication method found');
