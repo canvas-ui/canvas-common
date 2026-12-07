@@ -4,6 +4,7 @@ import { WorkspaceConnectorIndex } from '../connectors/index.js';
 import StoragePolicyService from '../storage/policies/service.js';
 import { getServerDevice } from '../../../utils/host-device.js';
 import Workspace from '../Workspace.js';
+import { workspaceStopped } from './errors.js';
 
 export default class WorkspaceServices {
     #workspace;
@@ -78,11 +79,16 @@ export default class WorkspaceServices {
             getOrphanPolicy: () => this.#workspace.databaseSettings.orphanPolicy,
             getCasStores: () => this.#runtime.config.casStores,
             getPrimaryStore: () => this.#runtime.config.primaryStore,
+            getServerCredentials: () => this.#runtime.state.serverCredentials,
         });
     }
 
     async startStoredIndex() {
         this.#workspace.assertActive();
+        // The workspace still reads as active while it stops. A caller that
+        // arrives after the storage services went down gets the stopped error
+        // and does not open the stores again behind the stop.
+        if (this.#runtime.state.stoppingServices) throw workspaceStopped(this.#workspace);
         if (this.#runtime.state.servicesStartPromise) return this.#runtime.state.servicesStartPromise;
         if (this.#runtime.state.storedIndex?.isRunning) return;
         this.#runtime.state.servicesStartPromise = this.#startServices().finally(() => {

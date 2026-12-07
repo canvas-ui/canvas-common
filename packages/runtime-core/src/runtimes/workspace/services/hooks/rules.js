@@ -12,6 +12,7 @@ import { extractAttachments, emailDate } from './attachments.js';
 import { sendFile } from './send-file.js';
 import { classifyDocument } from '../../db/classifier.js';
 import { runAsHandler } from '../../runtime/actor.js';
+import { assertSandbox, confine, sandboxEnv } from './sandbox/confinement.js';
 
 /**
  * Declarative hook rules (canvas.hook-rules/v1).
@@ -826,10 +827,12 @@ const ACTIONS = {
     // Script under the workspace git/ tree (same pattern as the youtube seed
     // hook). Paths resolving outside git/ are rejected.
     //
-    // Hardened execution contract:
-    //   env    — sanitized to PATH/HOME/LANG + CANVAS_EVENT, CANVAS_EVENT_ID,
-    //            CANVAS_WORKSPACE, CANVAS_WORK_DIR. Server secrets/config never
-    //            leak into workspace-synced scripts.
+    // Execution contract:
+    //   files  — confined to the workspace (sandbox/confinement.js): its
+    //            files, its scripts, its temp folder and the system's programs.
+    //   env    — PATH, LANG, TZ, HOME and TMPDIR inside the workspace, plus
+    //            CANVAS_EVENT, CANVAS_EVENT_ID, CANVAS_WORKSPACE and
+    //            CANVAS_WORK_DIR. Nothing of the server's environment.
     //   stdin  — the full JSON event envelope ({ event, eventId, payload,
     //            workspace, rule }); argv carries action.args.
     //   cwd    — <workspace tmp>/<ruleId>/<eventId> (CANVAS_WORK_DIR),
@@ -858,15 +861,16 @@ const ACTIONS = {
         try { fs.mkdirSync(workDir, { recursive: true }); }
         catch (err) { logger.warn(`rule script: work dir creation failed: ${err.message}`); return; }
 
-        const env = {
-            PATH: process.env.PATH,
-            HOME: process.env.HOME,
-            ...(process.env.LANG ? { LANG: process.env.LANG } : {}),
+        // The script runs confined to the workspace like a hook file does
+        // (sandbox/confinement.js); a server that cannot confine it fails the
+        // action.
+        await assertSandbox();
+        const env = sandboxEnv(workspace, {
             CANVAS_EVENT: String(scope.event || ''),
             CANVAS_EVENT_ID: eventId,
-            CANVAS_WORKSPACE: String(workspace.id || ''),
             CANVAS_WORK_DIR: workDir,
-        };
+        });
+        const { command, args: commandArgs } = confine(workspace, { command: 'bash', args: [scriptPath, ...args], cwd: workDir });
         const envelope = JSON.stringify({
             event: scope.event,
             eventId,
@@ -884,7 +888,7 @@ const ACTIONS = {
         };
 
         if (!action.output || typeof action.output !== 'object') {
-            const child = spawn('bash', [scriptPath, ...args], {
+            const child = spawn(command, commandArgs, {
                 stdio: ['pipe', 'ignore', 'ignore'], detached: true, cwd: workDir, env,
             });
             child.on('error', (err) => logger.debug(`rule script: spawn failed: ${err.message}`));
@@ -899,7 +903,7 @@ const ACTIONS = {
             // detached → own process group, so the timeout can kill the whole
             // tree: killing only bash leaves its children holding the stdout
             // pipe open and 'close' never fires until they exit.
-            const child = spawn('bash', [scriptPath, ...args], {
+            const child = spawn(command, commandArgs, {
                 stdio: ['pipe', 'pipe', 'ignore'], cwd: workDir, env, detached: true,
             });
             const chunks = [];

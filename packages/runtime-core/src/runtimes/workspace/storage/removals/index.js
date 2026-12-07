@@ -42,7 +42,7 @@ export default class WorkspaceTrashOperations {
         return { operations: rows.slice(offset, offset + limit), total: rows.length };
     }
     async observe({ document, removedLocations, remainingLocations, source, suppressPolicy = false, manualRemoval = false, keepDocument = false }) {
-        const policy = normalizeRemovalPolicy(source.policy);
+        const policy = normalizeRemovalPolicy(source.policy, source.driver === 'imap' ? { membership: 'keep' } : undefined);
         // A same-backend move is only a location update; it is not loss of the source.
         const sourceStillPresent = source.survives === true;
         const placements = (await this.#ws.listDocumentPlacements(document.id))
@@ -66,7 +66,7 @@ export default class WorkspaceTrashOperations {
             source: { ...source, policy: undefined }, removedLocations, remainingLocations, placements,
             membership, targets: propagate ? targets : [], state: 'observed',
             automaticMembership: membership === 'trash', automaticTargets: propagate && policy.propagation === 'automatic',
-            createdAt: new Date().toISOString(), orphan,
+            createdAt: new Date().toISOString(), orphan, manual: manualRemoval === true,
         };
         op.updatedAt = op.createdAt;
         this.#state.transactionSync(() => {
@@ -96,9 +96,17 @@ export default class WorkspaceTrashOperations {
                 op.membershipApplied = true;
                 if (!op.targets.length) op.state = 'complete';
             }
+            await this.#keptFiled(op);
             await this.#save(op);
         }
         this.schedule();
+    }
+    // A removal a scan found that ends with the document still filed and
+    // nothing left to decide hands the document back to its storage policies,
+    // which write a missing mirrored copy again. A copy removed through Canvas
+    // stays removed until the document is filed again.
+    async #keptFiled(op) {
+        if (['complete', 'dismissed'].includes(op.state) && op.membership === 'keep' && !op.orphan && !op.manual && this.#ownsHold(op)) await this.release(op.documentId);
     }
     schedule() {
         if (this.#stopped || this.#timer) return;
@@ -132,7 +140,7 @@ export default class WorkspaceTrashOperations {
                     } else if (action === 'keep') {
                         if (!['pending', 'failed', 'observed'].includes(op.state)) throw fail('Only pending removals can be kept');
                         for (const target of op.targets) if (!target.trashId && target.state !== 'missing') { target.state = 'kept'; target.error = null; }
-                        op.state = 'dismissed'; await this.#save(op);
+                        op.state = 'dismissed'; op.membership = 'keep'; await this.#keptFiled(op); await this.#save(op);
                     } else {
                         if (!['pending', 'failed'].includes(op.state)) throw fail('This removal is no longer pending');
                         if (action === 'approve') {

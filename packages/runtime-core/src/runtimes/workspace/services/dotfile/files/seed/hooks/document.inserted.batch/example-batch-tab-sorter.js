@@ -10,7 +10,7 @@
 
 const SORT_AGENT = null; // set to an agent slug (e.g. 'lucy') to enable the hand-off
 
-export default async function hook({ payload, classify, get, workspace, agent, logger }) {
+export default async function hook({ payload, classify, get, link, paths, agent, logger }) {
   const ids = payload?.ids || [];
   if (ids.length === 0) { return; }
 
@@ -30,10 +30,7 @@ export default async function hook({ payload, classify, get, workspace, agent, l
     else if (c.isArxiv()) { targetPath = '/papers'; }
 
     if (targetPath) {
-      await workspace.link(id, {
-        context: workspace.getContextTreeSelector(targetPath),
-        emitEvent: false,
-      });
+      await link(id, targetPath);
       logger.debug(`batch-tab-sorter: ${id} -> ${targetPath}`);
     } else {
       leftovers.push(id);
@@ -41,7 +38,7 @@ export default async function hook({ payload, classify, get, workspace, agent, l
   }
 
   if (SORT_AGENT && landedInToSort && leftovers.length > 0) {
-    const treePaths = (await workspace.listTrees?.('context'))?.map((t) => t.path) || [];
+    const treePaths = await paths.list();
     await agent(SORT_AGENT,
       `${leftovers.length} freshly synced document(s) need sorting (ids: ${leftovers.join(', ')}).\n` +
       `Existing context paths:\n${treePaths.join('\n')}\n\n` +

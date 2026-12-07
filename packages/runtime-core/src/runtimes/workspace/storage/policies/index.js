@@ -7,6 +7,7 @@ import { splitTreeSelector } from '../../db/placements.js';
 const POLICY_FILE = 'storage-policies.json';
 const CONTAINER_DRIVERS = new Set(['file']);
 const ON_CONFLICT = new Set(['error', 'rename', 'overwrite']);
+const CONTENT_STORE_REFUSES = ['folder', 'key', 'recursive', 'recreateDirectories', 'onConflict'];
 
 // filePath -> { mtimeMs, policies }
 const writes = new Map();
@@ -32,10 +33,12 @@ export function parsePolicyPath(raw) {
     return { tree, path: p, qualified: `${tree === 'context' ? 'ctx' : 'dir'}:${p}` };
 }
 
-/** Remainder of `candidate` below `root` ('' = same path; null = not under). */
+/** Remainder of `candidate` below `root` ('' = same path; null = not under).
+ * An empty root is the top of a backend or tree: everything is below it. */
 export function relativeTo(root, candidate) {
     const base = String(root).replace(/\/+$/, '');
     const p = String(candidate || '').replace(/\/+$/, '') || '/';
+    if (!base) return p.replace(/^\/+/, '');
     if (p === base) return '';
     if (p.startsWith(`${base}/`)) return p.slice(base.length + 1);
     return null;
@@ -60,12 +63,23 @@ export function normalizePolicy(input, workspace) {
     const targets = Array.isArray(input.targets) ? input.targets : [];
     if (!targets.length) throw badRequest(`Policy "${id}" needs at least one target`);
     const backends = workspace?.dataBackends || {};
+    const contentStore = blobBackendName(workspace);
     const normalizedTargets = targets.map((t, index) => {
         const backend = String(t?.backend || '').trim();
         const config = backends[backend];
         if (!config) throw badRequest(`Policy "${id}" target ${index + 1}: unknown backend "${backend}"`);
         if (config.readOnly === true) throw badRequest(`Policy "${id}" target ${index + 1}: backend "${backend}" is read-only`);
-        if (config.driver === 'cacache') throw badRequest(`Policy "${id}" target ${index + 1}: the blob store is the staging area, not a target`);
+        if (backend === contentStore) {
+            // The content store keeps a document under its content key: where
+            // and under what name is not the policy's to say.
+            for (const argument of CONTENT_STORE_REFUSES) {
+                if (t[argument] != null && t[argument] !== '') throw badRequest(`Policy "${id}" target ${index + 1}: "${argument}" does not apply to the content store "${backend}"; give only "backend"`);
+            }
+            const refusal = contentStoreRefusal(workspace);
+            if (refusal) throw badRequest(`Policy "${id}" target ${index + 1}: ${refusal}`);
+            return { backend };
+        }
+        if (config.driver === 'cacache') throw badRequest(`Policy "${id}" target ${index + 1}: "${backend}" is not this workspace's content store; name "${contentStore}"`);
         if (!workspace.backendKeepsPaths(backend)) throw badRequest(`Policy "${id}" target ${index + 1}: backend "${backend}" does not keep folder paths`);
         const folder = cleanFolder(t.folder);
         if (folder.split('/').some((seg) => seg === '.' || seg === '..')) throw badRequest(`Policy "${id}" target ${index + 1}: invalid folder "${t.folder}"`);
@@ -148,10 +162,31 @@ export async function writePolicies(workspace, list, expectedRevision) {
     try { return await task; } finally { if (writes.get(file) === task) writes.delete(file); }
 }
 
-/** The local content-addressed staging store every upload lands in first. */
+/** The local content-addressed store every upload lands in first. */
 export function blobBackendName(workspace) {
     const backends = workspace?.dataBackends || {};
     if (backends['workspace:data']?.driver === 'cacache') return 'workspace:data';
     return Object.keys(backends).find((name) => backends[name]?.driver === 'cacache') || null;
+}
+
+// Why the content store cannot be a policy target right now, or null. While
+// another store is primary the workspace removes each local copy once that
+// store holds it, unless the content store is told to keep copies.
+function contentStoreRefusal(workspace) {
+    const name = blobBackendName(workspace);
+    const primary = workspace?.primaryStore;
+    if (!primary || primary === name || workspace.dataBackends[name]?.keepCopy === true) return null;
+    return `"${name}" gives up its copy once the primary store "${primary}" holds it; set "keepCopy": true on "${name}" first`;
+}
+
+/** What each backend can do as a policy target. The content store's entry
+ * carries `contentStore: true` when a target may name it (only `backend`). */
+export function policyCapabilities(workspace) {
+    const contentStore = blobBackendName(workspace);
+    return Object.fromEntries(Object.keys(workspace.dataBackends).map((name) => {
+        const capabilities = workspace.storageOperations?.capabilities(name) || null;
+        if (name !== contentStore) return [name, capabilities];
+        return [name, { ...capabilities, contentStore: workspace.dataBackends[name].readOnly !== true && !contentStoreRefusal(workspace) }];
+    }));
 }
 

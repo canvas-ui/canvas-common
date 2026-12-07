@@ -343,7 +343,11 @@ export default class DocumentProjection {
                 const nextEdit = predecessor === current;
                 // An old replica rescan must never roll a newer document back.
                 if (incoming === owner.contentId && current !== owner.contentId && !nextEdit) return stable.id;
-                if (current !== owner.contentId && !nextEdit) throw objectsError('A second replica changed before the first edit finished replicating', 'CONCURRENT_REPLICA_EDIT', 409);
+                // The document changed elsewhere while this copy was edited here.
+                // The copy keeps its bytes unindexed until the document's own
+                // operation reaches it and sets it aside under a conflict name
+                // (canvas-stored ReplicaService), where it is indexed as a file.
+                if (current !== owner.contentId && !nextEdit) return stable.id;
                 if (existingDocument && existingDocument.id !== stable.id) throw objectsError('Edited bytes already identify another document; identity reconciliation is required', 'CONTENT_ID_CONFLICT', 409);
                 replacingContent = true;
             }

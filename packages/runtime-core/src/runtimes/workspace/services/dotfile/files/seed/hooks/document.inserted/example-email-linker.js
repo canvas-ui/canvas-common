@@ -16,7 +16,7 @@ function matches(rule, c) {
   return true;
 }
 
-export default async function hook({ classify, payload, workspace, logger }) {
+export default async function hook({ classify, payload, link, logger }) {
   const c = classify();
   const doc = payload?.document;
   if (!doc?.id || !c.isEmail()) { return; }
@@ -24,11 +24,7 @@ export default async function hook({ classify, payload, workspace, logger }) {
   for (const rule of RULES) {
     if (!matches(rule, c)) { continue; }
     for (const targetPath of rule.paths || []) {
-      await workspace.link(doc.id, {
-        context: workspace.getContextTreeSelector(targetPath),
-        features: rule.tags || [],
-        emitEvent: false,
-      });
+      await link(doc.id, { context: targetPath, features: rule.tags || [] });
       logger.debug(`email-linker: linked ${doc.id} -> ${targetPath}`);
     }
   }

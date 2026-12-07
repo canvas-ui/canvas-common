@@ -79,14 +79,27 @@ export default class WorkspaceObjects {
         return { retention: this.#runtime.state.storedIndex.retention, retained: this.#runtime.state.storedIndex.listRetained(address, options) };
     }
 
+    /** A backend with a trash of its own: a folder, or a bucket connected as
+     * folders and files. */
+    #assertKeepsTrash(driver, address) {
+        const backends = this.#runtime.backends.listStorageBackends().filter(b => b.address === address);
+        const backend = backends.find(b => b.driver === driver);
+        if (!backend) {
+            const fail = (message) => { throw Object.assign(new Error(message), { statusCode: 404 }); };
+            if (backends.length) fail(`Backend "${address}" is a ${backends[0].driver} backend: use backends/${backends[0].driver}/… for its trash`);
+            fail(`No ${driver} backend "${address}" in this workspace`);
+        }
+        if (!backend.capabilities?.trash) throw Object.assign(new Error(`Backend "${address}" keeps no trash: what is removed from it is not kept`), { statusCode: 400 });
+    }
+
     async listBackendTrash(driver, address, options = {}) {
-        if (driver !== 'file') throw Object.assign(new Error('Backend Trash is supported by file backends'), { statusCode: 400 });
+        this.#assertKeepsTrash(driver, address);
         if (!this.#runtime.state.storedIndex?.isRunning) await this.#runtime.integrations.startStoredIndex();
         return this.#runtime.state.storedIndex.listTrash(address, options);
     }
 
     async restoreBackendTrash(driver, address, ids, options = {}) {
-        if (driver !== 'file') throw Object.assign(new Error('Backend Trash is supported by file backends'), { statusCode: 400 });
+        this.#assertKeepsTrash(driver, address);
         if (!this.#runtime.state.storedIndex?.isRunning) await this.#runtime.integrations.startStoredIndex();
         const result = await this.#runtime.state.storedIndex.restoreTrash(address, ids, options);
         this.#workspace.emit('backend.tree.changed', { workspaceId: this.#workspace.id, treeName: Workspace.BACKENDS_TREE_NAME, backend: address });
@@ -94,7 +107,7 @@ export default class WorkspaceObjects {
     }
 
     async discardBackendTrash(driver, address, ids) {
-        if (driver !== 'file') throw Object.assign(new Error('Backend Trash is supported by file backends'), { statusCode: 400 });
+        this.#assertKeepsTrash(driver, address);
         if (!this.#runtime.state.storedIndex?.isRunning) await this.#runtime.integrations.startStoredIndex();
         const result = await this.#runtime.state.storedIndex.discardTrash(address, ids);
         this.#workspace.emit('backend.tree.changed', { workspaceId: this.#workspace.id, treeName: Workspace.BACKENDS_TREE_NAME, backend: address });
@@ -107,7 +120,7 @@ export default class WorkspaceObjects {
             color: null, locked: true, metadata: { backendTrash: true, ...metadata }, children,
         });
         return node('Trash', 'Trash', {}, this.#runtime.backends.listStorageBackends()
-            .filter(b => b.driver === 'file' && b.enabled !== false)
+            .filter(b => b.capabilities?.trash && b.enabled !== false)
             .map(b => node(encodeURIComponent(b.address), b.label || b.address, { driver: b.driver, address: b.address })));
     }
 

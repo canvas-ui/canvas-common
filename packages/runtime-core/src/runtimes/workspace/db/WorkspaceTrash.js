@@ -160,7 +160,7 @@ export default class WorkspaceTrash {
     async setMailboxRemovalPolicy(address, folder, policy) {
         const mailbox = (await this.#workspace.listImapMailboxes()).find(m => normalizeSegment(m.user || m.account) === normalizeSegment(address) && m.folder === folder);
         if (!mailbox) throw Object.assign(new Error('Mailbox not found'), { statusCode: 404 });
-        await this.#workspace.saveImapMailbox({ id: mailbox.id, removalPolicy: normalizeRemovalPolicy(policy) });
+        await this.#workspace.saveImapMailbox({ id: mailbox.id, removalPolicy: normalizeRemovalPolicy(policy, { membership: 'keep' }) });
         return this.#workspace.getBackend('imap', address);
     }
 
@@ -337,11 +337,14 @@ export default class WorkspaceTrash {
     }
     // ─────────────────────────────────────────────────────────────────────────
     // Recently deleted: one list over the document Trash and the Trash of
-    // every file backend, with one expiry (CANVAS_TRASH_RETENTION_DAYS).
+    // every backend that keeps one (folders, buckets connected as folders and
+    // files), with one expiry (CANVAS_TRASH_RETENTION_DAYS).
     // ─────────────────────────────────────────────────────────────────────────
 
-    async #fileBackends() {
-        return (await this.#workspace.listBackendsByDriver('file')).map((backend) => backend.address);
+    /** address -> driver of the backends that keep a trash. */
+    async #trashBackends() {
+        const backends = await this.#workspace.listBackends();
+        return new Map(backends.filter((backend) => backend.capabilities?.trash).map((backend) => [backend.address, backend.driver]));
     }
 
     /**
@@ -374,10 +377,10 @@ export default class WorkspaceTrash {
             if (sha && !bySha.has(sha)) bySha.set(sha, item);
             items.push(item);
         }
-        for (const backend of await this.#fileBackends()) {
+        for (const [backend, driver] of await this.#trashBackends()) {
             let cursor = null;
             do {
-                const page = await this.#workspace.listBackendTrash('file', backend, { cursor, limit: DELETED_PAGE })
+                const page = await this.#workspace.listBackendTrash(driver, backend, { cursor, limit: DELETED_PAGE })
                     .catch(() => ({ items: [], cursor: null }));
                 for (const entry of page.items) {
                     const id = `file:${backend}:${entry.id}`;
@@ -437,13 +440,15 @@ export default class WorkspaceTrash {
 
     async #settleFiles(files, action) {
         const results = [];
+        const drivers = await this.#trashBackends();
         for (const [backend, ids] of files) {
+            const driver = drivers.get(backend) || 'file';
             for (let at = 0; at < ids.length; at += 200) {
                 const batch = ids.slice(at, at + 200);
                 try {
                     const { results: done } = action === 'restore'
-                        ? await this.#workspace.restoreBackendTrash('file', backend, batch)
-                        : await this.#workspace.discardBackendTrash('file', backend, batch);
+                        ? await this.#workspace.restoreBackendTrash(driver, backend, batch)
+                        : await this.#workspace.discardBackendTrash(driver, backend, batch);
                     for (const r of done) results.push({ id: `file:${backend}:${r.id}`, ok: !!r.ok, message: r.ok ? undefined : (r.message || r.reason) });
                 } catch (error) {
                     for (const id of batch) results.push({ id: `file:${backend}:${id}`, ok: false, message: error.message });

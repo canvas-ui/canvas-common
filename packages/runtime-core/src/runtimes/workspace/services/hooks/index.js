@@ -4,7 +4,6 @@ import BackfillJobs from './backfill-jobs.js';
 import EventEmitter from 'eventemitter2';
 import fs from 'fs';
 import path from 'path';
-import { pathToFileURL } from 'url';
 import { createLogger } from '../../../../utils/log.js';
 import { classifyDocument } from '../../db/classifier.js';
 import { filedTreePaths } from '../../db/placements.js';
@@ -15,6 +14,7 @@ import { resolveHookFiles, statFile } from './files.js';
 import HookRunLog, { buildReplayEnvelope, createRunTrace } from './run-log.js';
 import PendingActionStore, { applyAmendments } from './pending-actions.js';
 import { matchingAttachments } from './attachments.js';
+import HookRunner from './sandbox/HookRunner.js';
 
 const logger = createLogger('hook-service');
 
@@ -23,6 +23,43 @@ const logger = createLogger('hook-service');
 // terminates by construction. Per-workspace override: config `hooks.maxDepth`;
 // process-wide override: CANVAS_HOOKS_MAX_DEPTH.
 const DEFAULT_MAX_DEPTH = Math.max(1, Number(process.env.CANVAS_HOOKS_MAX_DEPTH) || 2);
+
+// What a hook script may call on its context, besides `paths.*`.
+const HOOK_FUNCTIONS = ['insert', 'update', 'remove', 'deleteDocument', 'destroy', 'get', 'list', 'find', 'link', 'backendShape', 'agent', 'notify', 'propose', 'emit'];
+// Workspace methods a hook script may call as `workspace.<name>()`. They read;
+// a hook writes through the functions above, which mark what it writes as
+// automation.
+const WORKSPACE_READS = ['get', 'list', 'search', 'listTrees', 'listDocumentPlacements', 'getBackendShape', 'getBackendTreeRoot'];
+
+// The JSON part of a hook's context.
+function hookData(context) {
+    const { workspace } = context;
+    return {
+        event: context.event,
+        payload: context.payload,
+        payloads: context.payloads,
+        eventName: context.eventName,
+        workspace: {
+            id: workspace.id,
+            name: workspace.name,
+            homePath: workspace.homePath,
+            hooksPath: workspace.hooksPath,
+            scriptsPath: workspace.scriptsPath,
+            tmpPath: workspace.tmpPath,
+            backendsTree: workspace.constructor.BACKENDS_TREE_NAME ?? null,
+        },
+    };
+}
+
+// The functions of a hook's context, by the name the script calls them with.
+function hookFunctions(context) {
+    const { workspace } = context;
+    const functions = {};
+    for (const name of HOOK_FUNCTIONS) { functions[name] = context[name]; }
+    for (const [name, fn] of Object.entries(context.paths)) { functions[`paths.${name}`] = fn; }
+    for (const name of WORKSPACE_READS) { functions[`workspace.${name}`] = (...args) => workspace[name](...args); }
+    return functions;
+}
 
 // Any origin other than 'user' means the write was produced by automation
 // (hook/rule/agent/backfill/replay). Handlers ignore automated events unless
@@ -39,7 +76,8 @@ class HookService extends EventEmitter {
     #workspace;
     #host;
     #recentDispatches = new Map();
-    #hookModuleCache = new Map(); // hookPath -> { mtimeMs, run, debounce }
+    #hookFiles = new Map(); // hookPath -> { mtimeMs, debounce, cascade }
+    #runner;
     #ruleFileCache = new Map(); // filePath -> { mtimeMs, rules }
     #debounce = new Map(); // key -> { timer, payloads }
     #runLog = null;
@@ -60,6 +98,7 @@ class HookService extends EventEmitter {
         if (!workspace) throw new Error('workspace is required');
         this.#workspace = workspace;
         this.#host = host;
+        this.#runner = new HookRunner({ workspace, logger });
 
         const hookService = this;
         workspace.on('**', async function (payload = {}) {
@@ -81,13 +120,23 @@ class HookService extends EventEmitter {
     async pause({ timeoutMs = 5_000 } = {}) {
         this.#paused = true;
         this.backfillJobs.stop();
-        if (!this.#inflight.size) return;
+        // A burst still waiting for its debounce window is dropped.
+        for (const entry of this.#debounce.values()) { clearTimeout(entry.timer); }
+        this.#debounce.clear();
         let timer;
-        await Promise.race([Promise.allSettled([...this.#inflight]), new Promise(r => { timer = setTimeout(r, timeoutMs); })]);
+        await Promise.race([this.idle(), new Promise(r => { timer = setTimeout(r, timeoutMs); })]);
         clearTimeout(timer);
+        // Hook scripts live no longer than the workspace's runtime: a run that
+        // outlasted the wait ends here, with every program it started.
+        this.#runner.stop();
     }
 
     resume() { this.#paused = false; }
+
+    /** Resolves once every handler that is running has ended. */
+    async idle() {
+        while (this.#inflight.size) { await Promise.allSettled([...this.#inflight]); }
+    }
 
     // Detached scripts clean nothing up themselves — lazily drop var/tmp
     // work dirs older than 24h whenever a workspace is (re)tracked.
@@ -269,11 +318,11 @@ class HookService extends EventEmitter {
             if (hookPath !== hooksRoot && !hookPath.startsWith(`${hooksRoot}${path.sep}`)) {
                 throw new Error('Hook path escapes the hooks root');
             }
-            const loaded = await this.#loadHookRun(hookPath);
+            const loaded = await this.#describeHook(hookPath);
             if (!loaded) { throw new Error(`Hook "${target.hookFile}" not found`); }
 
             const context = this.#buildHookContext(workspace, eventName, payload, 'hook', this.#hookName(workspace, hookPath));
-            await this.#invokeHook(loaded.run, context, hookPath, { workspace, eventName, payload, trigger });
+            await this.#invokeHook(loaded, context, hookPath, { workspace, eventName, payload, trigger });
             // #invokeHook records ok/error itself; read nothing back — errors
             // are swallowed by design, the run log is the outcome surface.
             return { status: 'ok' };
@@ -773,28 +822,17 @@ class HookService extends EventEmitter {
         }
     }
 
-    // Resolve a hook's exported function (and its optional `debounce` window)
-    // from cache, keyed on mtime so an edited hook is hot-reloaded but an
-    // unchanged hook is compiled once (re-importing on every event also leaks a
-    // module into the ESM registry per call).
-    async #loadHookRun(hookPath) {
+    // What a hook file exports besides its function: the `debounce` window and
+    // the `cascade` opt-in. The file is loaded in the hook runner, never in
+    // this process; the answer is kept until the file's mtime changes.
+    async #describeHook(hookPath) {
         const stat = statFile(hookPath);
         if (!stat) { return null; }
 
-        let cached = this.#hookModuleCache.get(hookPath);
+        let cached = this.#hookFiles.get(hookPath);
         if (!cached || cached.mtimeMs !== stat.mtimeMs) {
-            const moduleUrl = `${pathToFileURL(hookPath).href}?mtime=${stat.mtimeMs}`;
-            const hookModule = await import(moduleUrl);
-            const run = hookModule.default || hookModule.run;
-            if (typeof run !== 'function') {
-                throw new Error(`Hook "${hookPath}" does not export a function`);
-            }
-            const debounce = Number(hookModule.debounce) > 0 ? Number(hookModule.debounce) : 0;
-            // `export const cascade = true` opts the hook into automation-caused
-            // events (origin hook/rule/agent/...), bounded by the maxDepth stop.
-            const cascade = hookModule.cascade === true;
-            cached = { mtimeMs: stat.mtimeMs, run, debounce, cascade };
-            this.#hookModuleCache.set(hookPath, cached);
+            cached = { mtimeMs: stat.mtimeMs, ...await this.#runner.describe(hookPath, stat.mtimeMs) };
+            this.#hookFiles.set(hookPath, cached);
         }
         return cached;
     }
@@ -808,7 +846,7 @@ class HookService extends EventEmitter {
     async #dispatchHookFile(hookPath, workspace, eventName, payload, automated = false) {
         let loaded;
         try {
-            loaded = await this.#loadHookRun(hookPath);
+            loaded = await this.#describeHook(hookPath);
         } catch (err) {
             logger.warn(`Error loading workspace hook ${hookPath}: ${err.message}`);
             this.runLog?.append({
@@ -837,7 +875,7 @@ class HookService extends EventEmitter {
         }
 
         const context = this.#buildHookContext(workspace, eventName, payload, 'hook', this.#hookName(workspace, hookPath));
-        await this.#invokeHook(loaded.run, context, hookPath, { workspace, eventName, payload });
+        await this.#invokeHook(loaded, context, hookPath, { workspace, eventName, payload });
     }
 
     // Coalesce a burst of events (e.g. N singleton inserts the app didn't batch)
@@ -857,22 +895,29 @@ class HookService extends EventEmitter {
             const context = this.#buildHookContext(workspace, eventName, lastPayload, 'hook', this.#hookName(workspace, hookPath));
             context.payloads = payloads;
             context.event.payloads = payloads;
-            this.#invokeHook(loaded.run, context, hookPath, {
+            const run = this.#invokeHook(loaded, context, hookPath, {
                 workspace, eventName, payload: lastPayload, debouncedCount: payloads.length,
-            });
+            }).finally(() => this.#inflight.delete(run));
+            this.#inflight.add(run);
         }, loaded.debounce);
         if (entry.timer.unref) { entry.timer.unref(); }
     }
 
-    async #invokeHook(run, context, hookPath, meta = null) {
+    // Run one hook file in the hook runner. The script gets the JSON part of
+    // `context` and may call back the functions listed in HOOK_FUNCTIONS,
+    // `paths.*` and the workspace reads in WORKSPACE_READS.
+    async #invokeHook(loaded, context, hookPath, meta = null) {
         const t0 = Date.now();
         let error = null;
-        // ctx.logger inside the hook records into the run's trace as well.
-        const trace = createRunTrace(context.logger || logger);
-        context.logger = trace.logger;
+        // What the hook logs is recorded in the run's trace as well.
+        const trace = createRunTrace(logger);
         try {
             const name = meta?.workspace ? this.#hookName(meta.workspace, hookPath) : hookPath;
-            await runAsHandler(name, () => run(context));
+            await runAsHandler(name, () => this.#runner.run(hookPath, loaded.mtimeMs, {
+                data: hookData(context),
+                functions: hookFunctions(context),
+                logger: trace.logger,
+            }));
         } catch (err) {
             error = err;
             logger.warn(`Error running workspace hook ${hookPath}: ${err.message}`);
@@ -910,8 +955,12 @@ class HookService extends EventEmitter {
         };
         const withProvenance = (options = {}) => ({ provenance: childProvenance, ...options });
 
-        const db = workspace.isActive ? workspace.db : null;
-        const tree = workspace.isActive ? workspace.getDefaultContextTree() : null;
+        // Tree paths by tree name; without a name, the default context tree.
+        const treeNamed = (name) => {
+            const tree = name ? workspace.getTree(name) : workspace.getDefaultContextTree();
+            if (!tree) { throw new Error(`No tree named "${name}"`); }
+            return tree;
+        };
         const emit = async (name, nextPayload = {}) => {
             workspace.emit(name, {
                 ...(nextPayload && typeof nextPayload === 'object' ? nextPayload : { value: nextPayload }),
@@ -928,9 +977,6 @@ class HookService extends EventEmitter {
             payloads: [payload], // debounced runs replace this with the coalesced burst
             eventName,
             workspace,
-            db,
-            tree,
-            logger,
             emit,
             insert: put,
             update: async (id, document, options = {}) => workspace.put({ ...document, id }, withProvenance(options)),
@@ -990,11 +1036,19 @@ class HookService extends EventEmitter {
                 if (target?.schema) { return classifyDocument(target, null); }
                 return classifyDocument(null, target);
             },
-            link: async (documentId, contexts = []) => {
-                const targets = Array.isArray(contexts) ? contexts : [contexts];
-                for (const context of targets.filter(Boolean)) {
-                    await workspace.link(documentId, { context, emitEvent: true, provenance: childProvenance });
+            // link(id, '/a') or link(id, ['/a', '/b']) files under context
+            // paths; link(id, { directory: '/Photos' }) under a folder.
+            link: async (documentId, targets = []) => {
+                for (const target of (Array.isArray(targets) ? targets : [targets]).filter(Boolean)) {
+                    const selector = typeof target === 'string' ? { context: target } : target;
+                    await workspace.link(documentId, { ...selector, emitEvent: true, provenance: childProvenance });
                 }
+            },
+            paths: {
+                list: async (tree) => [...treeNamed(tree).paths],
+                exists: async (treePath, tree) => Boolean(treeNamed(tree).pathExists(treePath)),
+                insert: async (treePath, tree) => treeNamed(tree).insertPath(treePath),
+                remove: async (treePath, { tree, recursive = false } = {}) => treeNamed(tree).removePath(treePath, recursive),
             },
         };
     }

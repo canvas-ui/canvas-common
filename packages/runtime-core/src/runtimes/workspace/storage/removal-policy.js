@@ -5,9 +5,14 @@ export const backendIdentity = config => JSON.stringify([config?.driver, config?
 
 // Permissions remain independent: accepting a propagated deletion never grants
 // write access, and a writable archive may still refuse propagated deletions.
-export function normalizeRemovalPolicy(value = {}) {
+// `membership` says what happens to a document that is still filed when a
+// source stops holding it. A file deleted from a folder or a bucket was
+// deleted on purpose, so its document goes to Trash unless the backend says
+// otherwise. A mailbox passes `keep`: mail is removed from a server to make
+// room, not to discard what was filed.
+export function normalizeRemovalPolicy(value = {}, { membership: fallback = 'trash' } = {}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid('removalPolicy must be an object');
-    const membership = value.membership ?? 'keep';
+    const membership = value.membership ?? fallback;
     const propagation = value.propagation ?? 'never';
     const targets = value.targets ?? [];
     if (!['keep', 'review', 'trash'].includes(membership)) throw invalid('Invalid missing-item membership policy');

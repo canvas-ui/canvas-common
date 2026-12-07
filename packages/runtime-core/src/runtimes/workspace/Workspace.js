@@ -193,7 +193,12 @@ class Workspace extends EventEmitter {
         return this.#runtime.state.startPromise;
     }
 
-    async #doStart({ passphrase, withoutSecrets = false } = {}) {
+    /**
+     * `serverCredentials` is what the server that starts the workspace holds for
+     * a backend with `credentialsFrom: 'server'`:
+     * `{ bucket, prefix, endpoint, accessKeyId, secretAccessKey }`.
+     */
+    async #doStart({ passphrase, withoutSecrets = false, serverCredentials = null } = {}) {
         this.#runtime.state.logger.debug({ workspaceId: this.id }, 'Starting workspace');
         let startupStage = 'configuration';
         const stage = (name) => {
@@ -202,6 +207,7 @@ class Workspace extends EventEmitter {
         };
         try {
             this.#runtime.state.withoutSecrets = false;
+            this.#runtime.state.serverCredentials = serverCredentials;
             const configuredMode = this.#runtime.state.configStore.get('protection')?.mode;
             if (configuredMode && configuredMode !== 'none' && !this.#runtime.state.crypto.protected) {
                 throw protectionError('WORKSPACE_KEYS_CORRUPT', 'Workspace keyslot file is missing');
@@ -268,9 +274,13 @@ class Workspace extends EventEmitter {
                 // Every synapsd write shares one lock, so a 2 ms paste can wait
                 // seconds behind ingest/embedding work. Name the holders when it
                 // does (CANVAS_SLOW_WRITE_MS, default 1000).
-                // Every committed document write, for the transaction log and
-                // the manifest kept beside the content store.
-                onJournal: (entry) => { this.#runtime.transactions.record(entry); this.#runtime.manifest.record(entry); },
+                // Every committed document write, for the transaction log, the
+                // manifest kept beside the content store, and the storage
+                // policy planner, which plans the documents a write named.
+                onJournal: (entry) => {
+                    this.#runtime.transactions.record(entry); this.#runtime.manifest.record(entry);
+                    this.#runtime.state.storagePolicyService?.documentsWritten(entry);
+                },
                 slowWriteMs: Number(process.env.CANVAS_SLOW_WRITE_MS) || 1000,
                 onSlowWrite: (report) => this.#runtime.state.logger.warn({ workspaceId: this.id, ...report }, report.pending
                     ? 'Synapsd write still pending' : 'Slow synapsd write completed'),
@@ -349,6 +359,7 @@ class Workspace extends EventEmitter {
             this.#runtime.state.db = null;
             this.#runtime.state.crypto.stop();
             this.#runtime.state.withoutSecrets = false;
+            this.#runtime.state.serverCredentials = null;
             this.#setStatus(WORKSPACE_STATUS_CODES.INACTIVE);
             throw err;
         }
@@ -370,6 +381,7 @@ class Workspace extends EventEmitter {
             // Sessions subscribe to db events and hold its bitmaps — drop them
             // before the db goes away, or they keep firing against a dead handle.
             this.#runtime.queries.closeSessions();
+            this.#runtime.state.stoppingServices = true;
             await this.#runtime.integrations.stopStoredIndex();
             await this.#runtime.contacts.stopContactExtraction();
             if (this.#runtime.state.db) {
@@ -393,6 +405,8 @@ class Workspace extends EventEmitter {
         } finally {
             this.#runtime.state.crypto.stop();
             this.#runtime.state.withoutSecrets = false;
+            this.#runtime.state.serverCredentials = null;
+            this.#runtime.state.stoppingServices = false;
         }
     }
 
@@ -552,6 +566,7 @@ class Workspace extends EventEmitter {
     delete(...args) { return this.#runtime.operations.run('docs.delete', () => this.#runtime.docs.delete(...args)); }
     get(...args) { return this.#runtime.operations.run('docs.get', () => this.#runtime.docs.get(...args)); }
     has(...args) { return this.#runtime.operations.run('docs.has', () => this.#runtime.docs.has(...args)); }
+    existingDocumentIds(...args) { return this.#runtime.operations.run('docs.existingDocumentIds', () => this.#runtime.docs.existingDocumentIds(...args)); }
     putMany(...args) { return this.#runtime.operations.run('docs.putMany', () => this.#runtime.docs.putMany(...args)); }
     storeDocumentEmbeddings(...args) { return this.#runtime.operations.run('inference.storeDocumentEmbeddings', () => this.#runtime.inference.storeDocumentEmbeddings(...args)); }
     applyInferdSpaces(...args) { return this.#runtime.operations.run('inference.applyInferdSpaces', () => this.#runtime.inference.applyInferdSpaces(...args)); }

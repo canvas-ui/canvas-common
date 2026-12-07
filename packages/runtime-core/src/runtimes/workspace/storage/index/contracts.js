@@ -10,7 +10,7 @@ export const LOCAL_DRIVERS = new Set(['file', 'cacache']);
 
 export const CONTAINER_DRIVERS = new Set(['file', 'gdrive']);
 
-export const REMOTE_RESTART_KEYS = ['clientId', 'clientSecret', 'refreshToken', 'folderId', 'pollInterval', 'permanentDelete', 'bucket', 'prefix', 'region', 'endpoint', 'accessKeyId', 'secretAccessKey', 'sessionToken', 'forcePathStyle', 'readOnly', 'mode'];
+export const REMOTE_RESTART_KEYS = ['clientId', 'clientSecret', 'refreshToken', 'folderId', 'pollInterval', 'permanentDelete', 'bucket', 'prefix', 'region', 'endpoint', 'accessKeyId', 'secretAccessKey', 'sessionToken', 'forcePathStyle', 'readOnly', 'mode', 'createBucket'];
 
 export const CHECKSUM_PRIORITY = ['sha256', 'sha1', 'md5'];
 
@@ -24,6 +24,14 @@ export const NUDGE_THROTTLE_MS = 300;
 export const TRASH_RETENTION_DAYS = Math.max(1, Number.parseInt(process.env.CANVAS_TRASH_RETENTION_DAYS ?? '', 10) || 30);
 
 export const UPSERT_WAIT_MS = 10000;
+
+// A content store's bucket is asked whether it answers when the backend is
+// registered. The registration waits this long for the first answer.
+export const STORE_CHECK_WAIT_MS = 5000;
+
+// The pauses before a content store that did not answer is asked again; the
+// last one repeats.
+export const STORE_RECHECK_MS = [5000, 15_000, 60_000];
 
 export function objectsError(message, code, statusCode = 400) {
     return Object.assign(new Error(message), { code, statusCode });

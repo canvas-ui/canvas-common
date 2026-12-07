@@ -3,6 +3,8 @@
 export const WORKSPACE_RUNTIME_FIELDS = [
     'rootPath', 'configPath', 'host', 'reference', 'owner',
     'origin', 'importedFrom', 'lastScannedAt', 'remote',
+    // The bucket a server keeps the key for (see storage/s3-backend-config.js).
+    'serverStorage',
 ];
 
 export function portableWorkspaceConfig(config) {

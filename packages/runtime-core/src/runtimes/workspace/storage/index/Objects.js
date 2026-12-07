@@ -237,6 +237,7 @@ export default class Objects {
     async restoreTrash(backendName, ids, options = {}) {
         const { backend, root } = this.objectsBackend(backendName, { write: true });
         if (typeof this.#runtime.state.stored.restoreTrash !== 'function') throw objectsError('Upgrade canvas-stored for backend Trash', 'NOT_IMPLEMENTED', 501);
+        if (!Array.isArray(ids)) throw objectsError('ids must be a list of trash entry ids', 'INVALID_ARGUMENT', 400);
         const results = [];
         let restoredDirectory = false;
         for (const id of [...new Set(ids)]) {
@@ -263,6 +264,7 @@ export default class Objects {
     async discardTrash(backendName, ids) {
         this.objectsBackend(backendName, { write: true });
         if (typeof this.#runtime.state.stored.discardTrash !== 'function') throw objectsError('Upgrade canvas-stored for permanent Trash deletion', 'NOT_IMPLEMENTED', 501);
+        if (!Array.isArray(ids)) throw objectsError('ids must be a list of trash entry ids', 'INVALID_ARGUMENT', 400);
         const results = [];
         for (const id of [...new Set(ids)]) {
             try {

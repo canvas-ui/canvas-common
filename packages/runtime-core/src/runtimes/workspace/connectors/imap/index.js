@@ -1085,7 +1085,7 @@ export class WorkspaceMailIndex extends EventEmitter {
             // readOnly: never delete on the server (Destroy degrades to a
             // reference drop) even though the imap driver supports EXPUNGE.
             readOnly: input.readOnly === true,
-            removalPolicy: normalizeRemovalPolicy(input.removalPolicy),
+            removalPolicy: normalizeRemovalPolicy(input.removalPolicy, { membership: 'keep' }),
             uidValidity: input.uidValidity || null,
             smtp: normalizeSmtp(input.smtp),
             pollInterval, initialSyncDays,
@@ -1107,7 +1107,7 @@ export class WorkspaceMailIndex extends EventEmitter {
             treePath: this.#treePathOf(config.account || config.user, config.folder, backend),
             user: config.user, folder: config.folder, mode: config.mode || 'poll',
             readOnly: config.readOnly === true,
-            removalPolicy: normalizeRemovalPolicy(config.removalPolicy),
+            removalPolicy: normalizeRemovalPolicy(config.removalPolicy, { membership: 'keep' }),
             pollInterval: config.pollInterval, initialSyncDays: config.initialSyncDays,
             lastUid: config.lastUid || 0, lastSyncAt: config.lastSyncAt || null,
             lastError: this.#secretsLocked() && containsSecrets(config) ? 'Credentials locked — start with PIN/password' : (runtime ? runtime.lastError : config.lastError) || null,

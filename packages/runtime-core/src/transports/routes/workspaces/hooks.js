@@ -858,7 +858,8 @@ export default async function workspaceHooksRoutes(fastify) {
           return reply.code(response.statusCode).send(response.getResponse());
         }
       } else {
-        // JS hooks and lib modules run inside the workspace process.
+        // JS hooks and lib modules are code: they run with the workspace's
+        // files and its context functions at hand.
         const denial = automationDenial(request, 'write');
         if (denial) {
           const response = new ResponseObject().forbidden(`${denial}. At the "propose" level an agent can only save rule files (rules.json, rules/{name}.json)`);

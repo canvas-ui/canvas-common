@@ -17,7 +17,7 @@ export const debounce = 3000;
 // ceiling still bounds the chain.
 export const cascade = true;
 
-export default async function hook({ payloads, classify, workspace, agent, logger }) {
+export default async function hook({ payloads, classify, paths, agent, logger }) {
   const ids = payloads
     .filter((p) => {
       const c = classify(p);
@@ -26,7 +26,7 @@ export default async function hook({ payloads, classify, workspace, agent, logge
     .flatMap((p) => (p?.document?.id != null ? [p.document.id] : []));
   if (ids.length === 0) { return; }
 
-  const treePaths = (await workspace.listTrees?.('context'))?.map((t) => t.path) || [];
+  const treePaths = await paths.list();
 
   const reply = await agent(AGENT,
     `${ids.length} new image(s) landed in /to-sort (document ids: ${ids.join(', ')}).\n` +

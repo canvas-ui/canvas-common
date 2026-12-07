@@ -14,10 +14,14 @@ export default async function hook({
   eventName,      // string, e.g. 'document.inserted'
   payload,        // raw event payload (last one for a debounced burst)
   _payloads,       // array of payloads; [payload] unless debounced
-  workspace,      // workspace instance (workspace.link, .getContextTreeSelector, ...)
-  _db,             // SynapsD instance when the workspace is active, else null
-  _tree,           // default context tree when active, else null
-  logger,
+  workspace,      // { id, name, homePath, hooksPath, scriptsPath, tmpPath, backendsTree } plus
+                  // reads that ask the workspace: await workspace.get(id) / .list(spec) /
+                  // .search(spec) / .listTrees() / .listDocumentPlacements(id) /
+                  // .getBackendShape(backend) / .getBackendTreeRoot(backend)
+  _paths,          // tree paths; `tree` is a tree name, the default context tree without one:
+                  //   paths.list(tree?) / paths.exists(path, tree?) / paths.insert(path, tree?) /
+                  //   paths.remove(path, { tree?, recursive? })
+  logger,         // debug/info/warn/error; lines land in the server log and the run's trace
   _emit,           // emit(name, payload) -> re-emit a workspace event
   _insert,         // insert(document, options)
   _update,         // update(id, document, options)
@@ -26,7 +30,7 @@ export default async function hook({
   _get,            // get(id, { parse: true })
   _list,           // list(spec)
   _find,           // find(spec) -> search
-  _link,           // link(documentId, contextSelector | [selectors])
+  _link,           // link(documentId, '/path' | ['/a', '/b'] | { directory: '/Folder' } | { context: '/a', features: [...] })
   _agent,          // agent(slug, prompt, options) -> assistant text reply
   _notify,         // notify(message, { channel? }) -> message the workspace owner
   _classify,       // classify() -> classification of the event's document:

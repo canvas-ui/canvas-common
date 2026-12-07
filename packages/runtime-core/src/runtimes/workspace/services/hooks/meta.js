@@ -66,16 +66,12 @@ export const HOOK_ACTIONS = Object.freeze([
         id: 'link',
         label: 'Link to tree paths',
         description: 'Link the document to one or more context tree paths (optionally with feature tags)',
-        needs: ['workspace'],
+        needs: ['link'],
         snippet: [
             '    // Link the document to context tree paths.',
             "    const targetPaths = ['/to-sort']; // TODO: your paths",
             '    for (const targetPath of targetPaths) {',
-            '        await workspace.link(doc.id, {',
-            '            context: workspace.getContextTreeSelector(targetPath),',
-            "            features: [], // TODO: optional tags, e.g. ['tag/urgent']",
-            '            emitEvent: false, // do not re-trigger hooks',
-            '        });',
+            "        await link(doc.id, { context: targetPath, features: [] }); // TODO: optional tags, e.g. ['tag/urgent']",
             '        logger.debug(`linked ${doc.id} -> ${targetPath}`);',
             '    }',
         ],
@@ -136,7 +132,7 @@ export const HOOK_ACTIONS = Object.freeze([
     {
         id: 'script',
         label: 'Run a script',
-        description: 'Spawn a bash script from Git/internal/scripts (fire-and-forget)',
+        description: 'Spawn a bash script from Git/internal/scripts (fire-and-forget, confined to the workspace like the hook itself)',
         needs: ['workspace'],
         imports: [
             "import { spawn } from 'node:child_process';",
@@ -184,7 +180,7 @@ export const HOOK_CONTEXT_API = Object.freeze([
     { name: 'payload', signature: 'ctx.payload', description: 'The event payload. document.* events carry the full document (batch inserts fan out per document with batch:true + batchCount).' },
     { name: 'payloads', signature: 'ctx.payloads', description: 'All payloads of a debounced burst (export const debounce = ms). Without debounce it is [payload].' },
     { name: 'classify', signature: 'ctx.classify(target?)', description: 'Classify the event document (default) or another payload/raw doc. Returns predicates like isEmail()/isYoutube()/isPdf()/inPath() plus fields url/host/from/subject/mime/paths; pathMatches(prefix) lists every placement under a prefix with its remainder ({ tree, path, rel }). Never throws.' },
-    { name: 'logger', signature: 'ctx.logger.debug|info|warn|error(msg)', description: 'Server logger. Output lands in the canvas-server log (debug level is hidden unless the server runs with debug logging).' },
+    { name: 'logger', signature: 'ctx.logger.debug|info|warn|error(msg)', description: "Lines land in the run's trace (Automation > Activity) and in the canvas-server log (debug level is hidden unless the server runs with debug logging)." },
     { name: 'propose', signature: "await ctx.propose(actions, { title?, summary?, editable?, ttl? })", description: "Queue rule-action object(s) (e.g. { action: 'link', paths: [...] }) for human review instead of executing them. Proposals appear in the workspace's Pending actions screen; approval executes them through the normal action pipeline with the triggering event's provenance. `editable` lists JSON paths (e.g. 'actions.0.data.body') the reviewer may amend before approving; `ttl` ('24h', '15m' or ms) expires undecided proposals. Declarative rules get the same behavior with \"approval\": true on the rule (hold the whole then-block) or on a single action." },
     { name: 'notify', signature: "await ctx.notify(message, { channel? })", description: "Send a message to the workspace owner via the messaging service. Uses the user's bound channel (slack, whatsapp, webhook — an outbound URL binding compatible with Slack/Teams incoming webhooks — …) or their default; with nothing bound it delivers in-app ('canvas' channel): a toast in the web UI plus the toolbox notifications area. Silently no-ops if messaging is unavailable." },
     { name: 'agent', signature: "await ctx.agent(slug, prompt, { raw? })", description: 'Prompt an agent by slug (auto-starts it) and return its text reply. The prompt is automatically wrapped in a standard envelope (event, document summary, reply expectations) so the agent knows it is talking to an automation — pass { raw: true } to send your prompt verbatim. Agents only get canvas_* tools if previously bound via PUT /agents/:id/access.' },
@@ -197,11 +193,13 @@ export const HOOK_CONTEXT_API = Object.freeze([
     { name: 'list', signature: 'await ctx.list(spec)', description: 'List documents ({ context, features, limit, order… }).' },
     { name: 'find', signature: "await ctx.find({ query, … })", description: 'Full-text / hybrid search.' },
     { name: 'backendShape', signature: "await ctx.backendShape('workspace:home')", description: "Directory skeleton of a storage backend: { ok, dirs, files } — dirs are backend-relative folder keys ('Fotky/2019', honoring the backend's exclusions), files the file count. readdir only, so it is cheap even on a large mount. Pair with ctx.tree.insertPath() to mirror a mount's folders into the context tree (see the backend-tree-sync example); ctx.workspace.getBackendTreeRoot(name) gives the backend's mirror root in the backends tree." },
-    { name: 'link', signature: "await ctx.link(id, ['/path', …])", description: 'Link a document into one or more context paths (loop-safe: rules use emitEvent:false internally).' },
+    { name: 'link', signature: "await ctx.link(id, '/path' | ['/a', '/b'] | { directory: '/Folder' } | { context: '/a', features: [...] })", description: "File a document under context paths or a folder. The resulting events carry origin:'hook', so they reach only hooks and rules that opted into cascading." },
+    { name: 'paths', signature: "await ctx.paths.list(tree?) / .exists(path, tree?) / .insert(path, tree?) / .remove(path, { tree?, recursive? })", description: "The paths of a tree. `tree` is a tree name ('directory', 'backends', …); without one it is the default context tree." },
     { name: 'emit', signature: "await ctx.emit(name, payload)", description: "Emit a custom workspace event, stamped source:'hook' so it never re-triggers hooks." },
     { name: 'event', signature: 'ctx.event', description: '{ name, workspaceId, payload, timestamp } envelope. The payload additionally carries provenance: eventId (unique per emit), origin (user|hook|rule|agent|…), causedBy (parent eventId) and depth (automation cascade depth).' },
     { name: 'cascade', signature: 'export const cascade = true', description: 'Module-level opt-in: by default a hook never receives events caused by automation (origin ≠ user — e.g. documents another hook/rule inserted). Export cascade = true to receive them; a hard depth ceiling (hooks.maxDepth, default 2) still terminates any chain.' },
-    { name: 'workspace / db / tree', signature: 'ctx.workspace, ctx.db, ctx.tree', description: 'Escape hatches: the Workspace instance, active synapsd db and default context tree (db/tree are null while the workspace is inactive).' },
+    { name: 'workspace', signature: 'ctx.workspace', description: 'The workspace: { id, name, homePath, hooksPath, scriptsPath, tmpPath, backendsTree }, plus reads answered by the workspace: await workspace.get(id), .list(spec), .search(spec), .listTrees(), .listDocumentPlacements(id), .getBackendShape(backend), .getBackendTreeRoot(backend).' },
+    { name: 'files', signature: "import fs from 'node:fs'", description: "A hook runs in its own process, confined to its workspace: it reads and writes the workspace's files (workspace.homePath) and its temp folder (workspace.tmpPath), reads its hooks and scripts folders, and runs the programs installed on the server. Nothing else of the server exists for it. Values passed to and returned by ctx functions are JSON." },
 ]);
 
 // ── Skeleton generator ───────────────────────────────────────────────────────

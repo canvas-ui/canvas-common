@@ -502,6 +502,9 @@ export default async function workspaceRoutes(fastify, _options) {
       },
       body: {
         type: 'object',
+        // Only these fields are a workspace's to set: anything else in the
+        // body is dropped before it reaches the index or workspace.json.
+        additionalProperties: false,
         properties: {
           label: { type: 'string' },
           description: { type: 'string' },

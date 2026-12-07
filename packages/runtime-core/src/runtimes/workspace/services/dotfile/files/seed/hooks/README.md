@@ -1,13 +1,14 @@
 # Workspace hooks
 
-Hooks are plain ES modules that run **in-process inside canvas-server** when a
-workspace event fires. This repo is live: a `git push` (or a save from the
+Hooks are plain ES modules that run when a workspace event fires. They run in
+a process of their own, confined to this workspace (see
+[Confinement](#confinement)). This repo is live: a `git push` (or a save from the
 settings UI) redeploys and hot-reloads immediately — there is no build step and
 no restart.
 
 > **If you are an agent (or drive one) amending this repo, read
 > [Execution model](#execution-model) and [Rules of the road](#rules-of-the-road)
-> first.** Hooks run with full workspace permissions; a bad loop can insert
+> first.** Hooks can write anything in this workspace; a bad loop can insert
 > documents forever.
 
 ## Layout
@@ -36,14 +37,17 @@ export default async function hook(ctx) {
 
 ## Execution model
 
-- **In-process, hot-reloaded.** Files are cached by mtime; editing a file
-  reloads it on the next event. Errors are logged (debug level) and swallowed —
-  a throwing hook never breaks ingestion, but it also fails silently. Log
-  liberally via `ctx.logger`.
+- **Own process, hot-reloaded.** One hook runner per workspace loads the
+  files. It starts with the first event and ends after a minute without one,
+  or when the workspace stops. Files are cached by mtime; editing a file
+  reloads it on the next event. A throwing hook never breaks ingestion; the
+  error and everything logged via `ctx.logger` land in the run log.
+- **Everything on `ctx` is a call to the workspace.** Arguments and results
+  are JSON, every function returns a promise, and a call made after the hook
+  function returned is refused. Await what you call.
 - **Imports:** `node:*` builtins and relative imports (`./`, `../lib/…`) work.
-  Bare npm specifiers are NOT guaranteed to resolve — this repo lives outside
-  the server's `node_modules`. Keep hooks dependency-free; shell out to
-  `scripts/` for anything heavier.
+  npm packages do not: the server's `node_modules` is not visible to a hook.
+  Keep hooks dependency-free; shell out to `scripts/` for anything heavier.
 - **Events:** the canonical synapsd events re-emitted on the workspace. The
   machine-readable catalog (names, payload shapes, whether a full document is
   included) is `GET /rest/v2/workspaces/<id>/hooks/meta` — same data the UI
@@ -76,16 +80,44 @@ export default async function hook(ctx) {
 |---|---|
 | `payload` / `payloads` | Event payload; `payloads` holds the whole burst under debounce. |
 | `classify(target?)` | Classification of the event document (default), another payload, or a raw doc. Never throws. |
-| `logger` | Server logger (`debug/info/warn/error`). Output goes to the canvas-server log. |
+| `logger` | `debug/info/warn/error`. Lines go to the run's trace and the canvas-server log. |
 | `insert(doc, {context?, directory?, features?})` | Insert a document. The resulting event is stamped `origin:'hook'` (+ `causedBy`/`depth`), so it never re-triggers hooks/rules unless they opted into cascading. |
 | `update(id, doc, opts?)` / `remove(id, opts?)` / `deleteDocument(id)` | Update in place / unlink from paths / hard-delete from the index (backend bytes untouched). |
 | `destroy(idOrDoc)` | Delete the document **everywhere**: bytes on every deletable location (stored:// blob, workspace file, imap EXPUNGE; read-only locations degrade to a reference drop), then purge from the index. Irreversible. |
 | `get(id)` / `list(spec)` / `find({query})` | Fetch by id / list / full-text+hybrid search. |
-| `link(id, ['/path', …])` | Link a document into context paths. |
+| `link(id, target)` | File a document: `'/path'` or `['/a', '/b']` for context paths, `{ directory: '/Folder' }` for a folder, `{ context: '/a', features: [...] }` to tag as well. |
+| `paths.list(tree?)` / `paths.exists(path, tree?)` / `paths.insert(path, tree?)` / `paths.remove(path, { tree?, recursive? })` | The paths of a tree. `tree` is a tree name (`'directory'`, `'backends'`, …); without one it is the default context tree. |
 | `agent(slug, prompt, {raw?})` | Prompt one of the user's agents (auto-starts it), returns its text reply. The prompt is wrapped in a standard automation envelope (event, doc summary, "reply with the final result only") — pass `{ raw: true }` to skip it. Agents only get canvas_* tools if previously bound via `PUT /rest/v2/agents/<slug>/access`. |
 | `notify(message, {channel?})` | Message the workspace owner via the messaging service. Bound channel (slack/whatsapp/`webhook` — POSTs `{text}` JSON to a URL you bind via `PUT /rest/v2/messaging/bindings`, Slack/Teams incoming-webhook compatible) wins; unbound users get the in-app `canvas` channel — a web-UI toast plus the toolbox notifications area. |
 | `emit(name, payload)` | Emit a custom workspace event, stamped `source:'hook'` (never re-triggers hooks). |
-| `event` / `workspace` / `db` / `tree` | Event envelope and escape hatches (db/tree are null while the workspace is inactive). |
+| `event` | Event envelope `{ name, workspaceId, payload, timestamp }`. |
+| `workspace` | `{ id, name, homePath, hooksPath, scriptsPath, tmpPath, backendsTree }`, plus reads answered by the workspace: `await workspace.get(id)`, `.list(spec)`, `.search(spec)`, `.listTrees()`, `.listDocumentPlacements(id)`, `.getBackendShape(backend)`, `.getBackendTreeRoot(backend)`. Any other method is refused with the list of these. |
+
+## Confinement
+
+Hook files and the scripts they or a rule start run confined to this
+workspace. They see:
+
+- the workspace's files (`workspace.homePath`), read-write;
+- `hooks/` and `scripts/`, read-only;
+- the workspace's temp folder (`workspace.tmpPath`, also `TMPDIR`) and a
+  private `HOME`, read-write;
+- the programs and libraries installed on the server (`/usr`), a private
+  `/tmp` kept in memory, and the network.
+
+Nothing else of the server exists for them: no other workspace, no server
+configuration, no other process, and none of the server's environment
+variables. The workspace's own database, configuration and logs are hidden as
+well; a hook changes documents through `ctx`, not through files. A program a
+hook starts and leaves running keeps running until it ends or the workspace
+stops.
+
+The server administrator can turn the confinement off for a server with a
+single user (`CANVAS_HOOK_SANDBOX=none`), cut the network
+(`CANVAS_HOOK_SANDBOX_NETWORK=none`) or show tools installed outside `/usr`
+(`CANVAS_HOOK_SANDBOX_PATHS`). On a server that cannot confine scripts and has
+not turned the confinement off, hooks and rule scripts do not run and the run
+log says why.
 
 ## Classifier
 
@@ -188,9 +220,9 @@ only match `document.*` events that carry a document (batch fan-out included).
    re-delivers a logged run.
 4. **A 1s dedup window** drops identical event payloads; don't rely on
    duplicate deliveries.
-5. **Full permissions, no sandbox.** Hooks and scripts run as the server
-   process with the workspace owner's data. Never commit secrets to this repo;
-   scripts get no env injection beyond the server's own environment.
+5. **Confined to the workspace, with all of its data.** Hooks and scripts
+   reach every document and file of this workspace and nothing outside it
+   (see [Confinement](#confinement)). Never commit secrets to this repo.
 6. **Dotfiles are never auto-indexed** — files starting with a dot are invisible
    to ingestion regardless of location.
 7. **Register produced files through the front door.** A script that downloads
@@ -252,5 +284,5 @@ git clone https://canvas@<canvas-server>/rest/v2/workspaces/<workspace-id>/git/i
 Pushes force-checkout `hooks/` + `scripts/` into the live workspace and
 hot-reload. `scripts/*` are chmod 755 on deploy. From a JS hook, spawn a
 script, capture its stdout and register produced files via
-`lib/insert-file.js` (see `youtube-downloader`); rule `script` actions get the
-hardened contract described above automatically.
+`lib/insert-file.js` (see `youtube-downloader`); rule `script` actions run
+confined the same way, with the event on stdin and a work folder of their own.

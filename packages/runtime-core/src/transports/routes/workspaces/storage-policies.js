@@ -1,6 +1,6 @@
 import ResponseObject from '../../ResponseObject.js';
 import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
-import { readPolicyConfig, writePolicies, blobBackendName } from '../../../runtimes/workspace/storage/policies/index.js';
+import { readPolicyConfig, writePolicies, blobBackendName, policyCapabilities } from '../../../runtimes/workspace/storage/policies/index.js';
 
 export default async function storagePoliciesRoutes(fastify) {
     const send = (reply, data, message) => {
@@ -9,7 +9,7 @@ export default async function storagePoliciesRoutes(fastify) {
     };
     const fail = (reply, error) => reply.code(error.statusCode || 500).send({ error: error.message, code: error.code });
     const listing = workspace => ({ ...readPolicyConfig(workspace), blobBackend: blobBackendName(workspace),
-        capabilities: Object.fromEntries(Object.keys(workspace.dataBackends).map(name => [name, workspace.storageOperations?.capabilities(name) || null])),
+        capabilities: policyCapabilities(workspace),
         status: workspace.storagePolicyService?.status() || { state: 'unavailable' } });
     fastify.get('/', { onRequest: [fastify.authenticate, requireWorkspaceRead()] }, async (request, reply) => {
         try { return send(reply, listing(request.workspace), 'Storage policies retrieved'); }

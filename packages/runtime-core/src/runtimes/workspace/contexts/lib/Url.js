@@ -1,5 +1,7 @@
 'use strict';
 
+import { sanitizeLayerName } from '@augmentd-labs/canvas-synapsd/src/utils/tree-names.js';
+
 /**
  * Context URL Parser
  *
@@ -154,13 +156,9 @@ class Url {
     cleanPath(path) {
         if (!path) return '';
 
-        // Remove invalid characters; spaces are allowed in path segments (layer names support them).
-        // Keep Unicode letters/numbers/marks so accented folder names ("Náš Domček")
-        // survive — an ASCII-only class here stripped them to "N Domek" before the
-        // downstream sanitizer ran. Allowed set mirrors sanitizeLayerName
-        // (BaseLayer.#sanitizeName: \p{L}\p{N}\p{M} .+_@-) plus '/' as the separator.
-        // Final per-segment sanitization is handled by ContextTree.#normalizePath → sanitizeLayerName.
-        let cleaned = path.replace(/[^\p{L}\p{N}\p{M}/ .+_@-]/gu, '');
+        // Each segment is a layer name and keeps what a layer name keeps
+        // (canvas-synapsd `utils/tree-names.js`).
+        let cleaned = path.split('/').map(segment => (segment ? sanitizeLayerName(segment) : '')).join('/');
 
         // Normalize multiple consecutive slashes to single slash
         cleaned = cleaned.replace(/\/+/g, '/');

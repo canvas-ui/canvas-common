@@ -1,3 +1,4 @@
+import { assertLocalRoot } from './local-roots.js';
 import { exchangeGoogleCode } from '../services/google-oauth.js';
 import { gitTreePath } from '../services/git/GitRepositories.js';
 import { containsSecrets } from '../security/WorkspaceCrypto.js';
@@ -13,6 +14,7 @@ import { WorkspaceStoredIndex } from './WorkspaceStoredIndex.js';
 
 import { isConnectorDriver } from '../connectors/index.js';
 import { normalizeRemovalPolicy } from './removal-policy.js';
+import { backendSlug, s3ConfigPatch, newS3Backend, withServerCredentials, serverCredentialsCover, SERVER_CREDENTIALS } from './s3-backend-config.js';
 import { getServerDevice } from '../../../utils/host-device.js';
 import { WORKSPACE_STORAGE_BACKENDS } from '../config/constants.js';
 import Workspace from '../Workspace.js';
@@ -211,8 +213,16 @@ export default class WorkspaceBackends {
                 ...(driver === 's3' ? {
                     bucket: status.bucket, prefix: status.prefix || '', endpoint: status.endpoint || '',
                     region: status.region || 'us-east-1', forcePathStyle: status.forcePathStyle ?? Boolean(status.endpoint),
-                    credentialsConfigured: Boolean(status.accessKeyId && status.secretAccessKey),
+                    // 'server': the key pair is kept by the server that created
+                    // the workspace, which hands it over at each start; null:
+                    // it is in the workspace's own config.
+                    credentialsFrom: status.credentialsFrom === SERVER_CREDENTIALS ? SERVER_CREDENTIALS : null,
+                    credentialsConfigured: status.credentialsFrom === SERVER_CREDENTIALS
+                        ? serverCredentialsCover(status, this.#runtime.state.serverCredentials)
+                        : Boolean(status.accessKeyId && status.secretAccessKey),
                     pollInterval: status.pollInterval ?? 60000, permanentDelete: status.permanentDelete !== false,
+                    // The bucket is created when it is found missing.
+                    createBucket: status.createBucket === true,
                     // 'cas': content-addressed blobs only, every workspace blob is
                     // uploaded here. 'path': objects under chosen folders and names.
                     mode: status.mode === 'cas' ? 'cas' : 'path',
@@ -271,7 +281,7 @@ export default class WorkspaceBackends {
                 readOnly: mailboxes.every((m) => m.readOnly),
             },
             containers: mailboxes.map((m) => ({
-                removalPolicy: normalizeRemovalPolicy(m.removalPolicy),
+                removalPolicy: normalizeRemovalPolicy(m.removalPolicy, { membership: 'keep' }),
                 name: m.folder || 'INBOX',
                 mailboxId: m.id,
                 treePath: m.treePath,
@@ -369,21 +379,8 @@ export default class WorkspaceBackends {
         return this.#workspace.getBackend(driver, name);
     }
 
-    // Case- and unicode-preserving slug for a user-added backend: "Fotky" must
-    // show as "Fotky" in the tree, not "fotky" (tree layer names keep case, like
-    // the home mirror's real folder names). Whitespace/separators collapse to
-    // '-'; the slug is the immutable backend address, the raw label stays the
-    // display name. Throws on an (case-insensitive) address collision.
     #newBackendSlug(label) {
-        const name = String(label).normalize('NFC')
-            .replace(/[\s\\/]+/g, '-')
-            .replace(/[^\p{L}\p{N}._@-]+/gu, '-')
-            .replace(/-+/g, '-')
-            .replace(/^-+|-+$/g, '');
-        if (!name) throw new Error(`Backend name "${label}" has no usable characters`);
-        const collision = Object.keys(this.#workspace.dataBackends).find((existing) => existing.toLowerCase() === name.toLowerCase());
-        if (collision) throw new Error(`Backend "${collision}" already exists`);
-        return name;
+        return backendSlug(label, Object.keys(this.#workspace.dataBackends));
     }
 
     /**
@@ -408,6 +405,7 @@ export default class WorkspaceBackends {
         } catch {
             throw new Error(`Backend root does not exist or is not accessible: ${rawRoot}`);
         }
+        assertLocalRoot(root, this.#runtime.state.rootPath);
         const stat = await fsPromises.stat(root);
         if (!stat.isDirectory()) throw new Error(`Backend root is not a directory: ${root}`);
         await fsPromises.access(root, fsPromises.constants.R_OK).catch(() => {
@@ -537,42 +535,8 @@ export default class WorkspaceBackends {
 
     static #GDRIVE_SECRETS = ['clientSecret', 'refreshToken'];
 
-    #s3ConfigPatch(input = {}, previous = {}) {
-        const patch = {};
-        if ('removalPolicy' in input) patch.removalPolicy = normalizeRemovalPolicy(input.removalPolicy);
-        for (const key of ['bucket', 'region', 'endpoint', 'prefix', 'label']) {
-            if (key in input) patch[key] = String(input[key] ?? '').trim();
-        }
-        for (const key of ['accessKeyId', 'secretAccessKey', 'sessionToken']) {
-            if (key in input && input[key] !== true && input[key] != null && input[key] !== '') patch[key] = String(input[key]).trim();
-        }
-        // An empty token explicitly clears temporary credentials; omitted keeps it.
-        if (input.sessionToken === '') patch.sessionToken = '';
-        if ('mode' in input) {
-            if (!['cas', 'path'].includes(input.mode)) throw new Error("mode must be 'cas' or 'path'");
-            patch.mode = input.mode;
-        }
-        for (const key of ['forcePathStyle', 'scanOnStart', 'watch', 'readOnly', 'permanentDelete', 'enabled']) {
-            if (!(key in input)) continue;
-            if (typeof input[key] !== 'boolean') throw new Error(`${key} must be a boolean`);
-            patch[key] = input[key];
-        }
-        if ('pollInterval' in input) {
-            const ms = Number(input.pollInterval);
-            if (!Number.isFinite(ms) || ms < 5000) throw new Error('pollInterval must be at least 5000 ms');
-            patch.pollInterval = ms;
-        }
-        const merged = { ...previous, ...patch };
-        if (!merged.bucket || !merged.accessKeyId || !merged.secretAccessKey) throw new Error('S3 bucket, accessKeyId and secretAccessKey are required');
-        if (merged.mode === 'cas') {
-            // Nothing to list in a CAS bucket: no scans, no polling.
-            if (patch.scanOnStart === true || patch.watch === true) throw new Error('A CAS-mode bucket holds blobs only; it is not scanned or watched');
-        }
-        return patch;
-    }
-
     async #probeS3(config) {
-        const probe = new S3Backend('s3:probe', this.#runtime.config.resolveCredentials({ driver: 's3', ...config }));
+        const probe = new S3Backend('s3:probe', withServerCredentials(this.#runtime.config.resolveCredentials({ driver: 's3', ...config }), this.#runtime.state.serverCredentials));
         try {
             const live = await probe.verifyRoot();
             if (!live.ok) throw new Error(`S3 check failed (${live.reason}): ${live.error || 'unknown error'}`);
@@ -584,17 +548,11 @@ export default class WorkspaceBackends {
     }
 
     async #addS3Backend(config = {}) {
-        const label = String(config.label || config.name || config.address || '').trim();
-        if (!label) throw new Error('Backend name is required');
-        const name = this.#newBackendSlug(label);
-        const patch = this.#s3ConfigPatch(config);
-        await this.#probeS3(patch);
-        await this.#workspace.setDataBackendConfig(name, {
-            enabled: true, supported: true, driver: 's3', label, remote: true, transport: 's3',
-            mode: 'path', resync: patch.mode !== 'cas', scanOnStart: patch.mode !== 'cas', watch: false, readOnly: false, ...patch,
-        });
-        if (config.primary === true) this.#workspace.setPrimaryStore(name);
-        return this.#workspace.getBackend('s3', name);
+        const { address, config: backend } = newS3Backend(config, Object.keys(this.#workspace.dataBackends));
+        await this.#probeS3(backend);
+        await this.#workspace.setDataBackendConfig(address, backend);
+        if (config.primary === true) this.#workspace.setPrimaryStore(address);
+        return this.#workspace.getBackend('s3', address);
     }
 
     // Normalize a gdrive config patch: required creds, folder id, poll interval.
@@ -765,13 +723,13 @@ export default class WorkspaceBackends {
         if (driver === 's3') {
             const previous = this.#workspace.dataBackends[address];
             if (!previous || previous.driver !== 's3') throw new Error(`Backend not found: s3/${address}`);
-            const normalized = this.#s3ConfigPatch(patch, previous);
+            const normalized = s3ConfigPatch(patch, previous);
             for (const key of ['bucket', 'endpoint', 'prefix', 'mode']) {
                 if (key in normalized && String(normalized[key] || '') !== String(previous[key] || (key === 'mode' ? 'path' : ''))) {
                     throw new Error(`Changing S3 ${key} requires adding a new backend; existing locations and pending operations keep their original destination`);
                 }
             }
-            const connectionKeys = ['bucket', 'prefix', 'region', 'endpoint', 'accessKeyId', 'secretAccessKey', 'sessionToken', 'forcePathStyle', 'readOnly'];
+            const connectionKeys = ['bucket', 'prefix', 'region', 'endpoint', 'accessKeyId', 'secretAccessKey', 'sessionToken', 'forcePathStyle', 'readOnly', 'createBucket'];
             if (connectionKeys.some(key => key in normalized)) await this.#probeS3({ ...previous, ...normalized });
             patch = normalized;
             if (!Object.keys(patch).length) { applyPrimary(); return this.#workspace.getBackend(driver, address); }

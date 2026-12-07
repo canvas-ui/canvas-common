@@ -93,6 +93,9 @@ export default class Rescan {
                     return { backend: backendName, ok: false, offline: true, reason: liveness.reason };
                 }
                 this.#patchResyncState(backendName, { offline: false }, { quiet: true });
+                // Copies that waited for this backend are written now, not
+                // when their retry delay runs out.
+                this.#runtime.state.stored.replicas?.retryBackend?.(backendName);
                 // First successful verify: snapshot the filesystem identity into
                 // the mount config so later resyncs can tell "unmounted" from
                 // "emptied".

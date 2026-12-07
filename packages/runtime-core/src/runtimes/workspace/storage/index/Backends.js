@@ -1,3 +1,4 @@
+import { assertLocalRoot } from '../local-roots.js';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
 import getFolderSize from 'get-folder-size';
@@ -5,7 +6,8 @@ import { parseLocationUrl, deviceFileUrl } from '@augmentd-labs/canvas-synapsd/s
 import { getBackendCapabilities } from 'canvas-stored/src/backends/BackendManager.js';
 import { normalizeSegment } from '../../../../utils/backend-documents.js';
 import { DEFAULT_SYNC_EXCLUSIONS, WORKSPACE_INTERNAL_EXCLUSIONS } from '../../config/constants.js';
-import { HOME_STORED_BACKEND, DATA_BLOB_BACKEND, STORED_DRIVERS, LOCAL_DRIVERS, CONTAINER_DRIVERS, REMOTE_RESTART_KEYS, objectsError } from './contracts.js';
+import { HOME_STORED_BACKEND, DATA_BLOB_BACKEND, STORED_DRIVERS, LOCAL_DRIVERS, CONTAINER_DRIVERS, REMOTE_RESTART_KEYS, STORE_CHECK_WAIT_MS, STORE_RECHECK_MS, objectsError } from './contracts.js';
+import { withServerCredentials } from '../s3-backend-config.js';
 
 export default class Backends {
     #index;
@@ -146,15 +148,7 @@ export default class Backends {
         if ('enabled' in patch) {
             const live = this.#runtime.state.stored.getBackend(name);
             if (patch.enabled && !live && isLocal) {
-                await this.#registerBackend(name, fullConfig);
-                this.#runtime.state.backendStatus.set(name, { lastScanAt: null, lastError: null });
-                await this.#applyBackendNodeLock(name, true);
-                // A share is listed when its machine connects, not when it is added.
-                if (fullConfig.resync && fullConfig.driver !== 'share') {
-                    // Initial/catch-up scan can be slow (a whole external
-                    // folder) — never block the enable/add call on it.
-                    try { this.#index.resyncInBackground(name); } catch (err) { this.setBackendError(name, err); }
-                }
+                await this.#enable(name, fullConfig);
             } else if (!patch.enabled && live) {
                 await live.stop?.().catch(() => {});
                 // removeBackend is async (awaits watcher stop before dropping
@@ -167,12 +161,17 @@ export default class Backends {
 
         // Remote drivers: credentials/root live on the instance — swap it out
         // when they change (stop → remove → add, watcher restored from config).
-        if (!LOCAL_DRIVERS.has(fullConfig.driver) && REMOTE_RESTART_KEYS.some((k) => k in patch) && !('enabled' in patch)) {
+        if (!LOCAL_DRIVERS.has(fullConfig.driver) && REMOTE_RESTART_KEYS.some((k) => k in patch) && !('enabled' in patch) && fullConfig.enabled && isLocal) {
             const live = this.#runtime.state.stored.getBackend(name);
-            if (live && fullConfig.enabled && fullConfig.supported !== false) {
+            if (live) {
                 await live.stop?.().catch(() => {});
                 await this.#runtime.state.stored.removeBackend?.(name);
                 await this.#registerBackend(name, fullConfig);
+                await this.#checkContentStore(name);
+            } else {
+                // Its registration failed (credentials missing or refused): the
+                // edit is the next attempt.
+                await this.#enable(name, fullConfig);
             }
         }
 
@@ -224,18 +223,108 @@ export default class Backends {
         });
     }
 
+    // Register a configured backend with Stored: status, mirror node, and for
+    // a content store the question whether its bucket answers. A failure is
+    // recorded on the backend, which then shows as an error, and thrown.
+    async #connect(name, config) {
+        try {
+            await this.#registerBackend(name, config);
+            this.#runtime.state.backendStatus.set(name, { lastScanAt: null, lastError: null });
+            await this.#applyBackendNodeLock(name, true);
+            await this.#checkContentStore(name);
+        } catch (error) {
+            this.setBackendError(name, error);
+            // A blob is queued for the content stores connected when it is
+            // stored, so one that is not connected misses it.
+            if (getBackendCapabilities(config).blobs === true) await this.#setBackfillPending(name, true).catch(() => {});
+            throw error;
+        }
+    }
+
+    // Connect a backend while the index runs and list it in the background.
+    async #enable(name, config) {
+        await this.#connect(name, config);
+        this.uploadMissedBlobs(name);
+        // A share is listed when its machine connects, not when it is added.
+        if (config.resync && config.driver !== 'share') {
+            // Initial/catch-up scan can be slow (a whole external
+            // folder) — never block the enable/add call on it.
+            try { this.#index.resyncInBackground(name); } catch (err) { this.setBackendError(name, err); }
+        }
+    }
+
+    // `backfillPending` in a content store's config: blobs were stored while
+    // it could not be connected. Kept in workspace.json so that it outlives a
+    // restart; uploadMissedBlobs acts on it.
+    async #setBackfillPending(name, pending) {
+        const config = this.#runtime.state.dataBackends?.[name];
+        if (!config || (config.backfillPending === true) === pending) return;
+        const backfillPending = pending ? true : undefined;
+        this.#runtime.state.dataBackends = { ...this.#runtime.state.dataBackends, [name]: { ...config, backfillPending } };
+        await this.#runtime.state.persistBackendConfig?.(name, { backfillPending });
+    }
+
+    /**
+     * Queue, for every connected content store marked `backfillPending` (or
+     * the one named), the blobs the local store holds that it lacks. Runs in
+     * the background; a run that queued them all clears the mark.
+     */
+    uploadMissedBlobs(only = null) {
+        const stored = this.#runtime.state.stored;
+        for (const [name, config] of Object.entries(this.#runtime.state.dataBackends || {})) {
+            if ((only && name !== only) || config?.backfillPending !== true || !stored?.getBackend(name)) continue;
+            this.#index.backfillCasStore(name)
+                // A stop ends the run early: the mark stays for the next start.
+                .then(({ failed }) => (failed || this.#runtime.state.stored !== stored ? null : this.#setBackfillPending(name, false)))
+                .catch((error) => this.#runtime.state.logger.warn({ workspaceId: this.#runtime.state.workspaceId, backend: name, error: error.message }, 'Content store backfill failed'));
+        }
+    }
+
     async registerConfiguredBackends() {
         for (const [backendName, config] of Object.entries(this.#runtime.state.dataBackends || {})) {
             if (!config?.enabled || config.supported === false || !STORED_DRIVERS.has(config.driver)) continue;
-
-            try {
-                await this.#registerBackend(backendName, config);
-                this.#runtime.state.backendStatus.set(backendName, { lastScanAt: null, lastError: null });
-                await this.#applyBackendNodeLock(backendName, true);
-            } catch (error) {
-                this.setBackendError(backendName, error);
-            }
+            await this.#connect(backendName, config).catch(() => {});
         }
+    }
+
+    /**
+     * A content store is never scanned, so its registration is where its
+     * bucket is asked whether it answers. A backend connected with
+     * `createBucket` gets a missing bucket made by that question. A store that
+     * does not answer carries the reason as its `lastError` and is asked again
+     * until it does. Its uploads wait in the storage operations meanwhile:
+     * those that could not connect are retried on the executor's schedule,
+     * those the endpoint refused are blocked and are queued again when the
+     * store answers. Resolves with the first answer, or after
+     * STORE_CHECK_WAIT_MS.
+     */
+    async #checkContentStore(name) {
+        const state = this.#runtime.state;
+        const stored = state.stored;
+        const backend = stored?.getBackend(name);
+        if (backend?.capabilities?.blobs !== true || typeof backend.verifyRoot !== 'function') return;
+        const registered = () => state.stored === stored && stored.getBackend(name) === backend;
+        let late = false;
+        const ask = async (attempt) => {
+            const live = await backend.verifyRoot().catch((error) => ({ ok: false, reason: error.code || error.name, error: error.message }));
+            if (!registered()) return;
+            // A network failure has no name of its own, only a message.
+            const why = [live.reason === 'Error' ? null : live.reason, live.error === live.reason ? null : live.error].filter(Boolean).join(': ');
+            state.backendStatus.set(name, { ...state.backendStatus.get(name), lastError: live.ok ? null : `Bucket is not reachable: ${why || 'no answer'}` });
+            if (live.ok) {
+                if (attempt || late) stored.replicas?.retryBlocked();
+                return;
+            }
+            const timer = setTimeout(() => {
+                state.storeChecks.delete(timer);
+                if (registered()) ask(attempt + 1).catch(() => {});
+            }, STORE_RECHECK_MS[Math.min(attempt, STORE_RECHECK_MS.length - 1)]);
+            timer.unref?.();
+            state.storeChecks.add(timer);
+        };
+        let wait;
+        await Promise.race([ask(0).catch(() => {}), new Promise((resolve) => { wait = setTimeout(() => { late = true; resolve(); }, STORE_CHECK_WAIT_MS); })]);
+        clearTimeout(wait);
     }
 
     // Shared registration config: resolved root + effective exclusions (defaults
@@ -243,6 +332,8 @@ export default class Backends {
     #backendRegistrationConfig(backendName, config = {}) {
         if (!LOCAL_DRIVERS.has(config.driver)) return this.#remoteRegistrationConfig(backendName, config);
         const root = this.resolveBackendRoot(backendName, config);
+        // Also for a root that came in with an imported or edited workspace.json.
+        assertLocalRoot(root, this.#runtime.state.rootPath);
         return {
             ...config,
             root,
@@ -271,8 +362,11 @@ export default class Backends {
     // Remote drivers have no on-disk root and no exclusion matcher: the config
     // goes to the driver as-is (credentials included — the driver is the only
     // consumer), plus the source descriptor stored stamps on every location.
+    // The key pair of a bucket whose credentials the server keeps is added
+    // here, so that it exists in the driver and in no config map.
     #remoteRegistrationConfig(backendName, config = {}) {
-        const { root: _root, exclude: _exclude, ...rest } = config;
+        const connection = config.driver === 's3' ? withServerCredentials(config, this.#runtime.state.getServerCredentials?.()) : config;
+        const { root: _root, exclude: _exclude, ...rest } = connection;
         return {
             ...rest,
             provider: config.provider || config.driver,

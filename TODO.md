@@ -465,6 +465,13 @@ partial listing must never masquerade as complete). Contract + guard rails:
 - [ ] teams: Graph delta queries carry `@removed` tombstones — same inline
       option as gcal; full listing via `/messages` pagination otherwise.
 
+## API client
+
+- `canvas-api-client` `unwrap.js` keeps `payload.message` of a failed
+  response and drops `payload.errors` (the list of `{ field, message }` the
+  server sends for a rejected form). canvas-web's `/admin/storage` page splits
+  the joined message to mark fields. Carry `errors` on the thrown error.
+
 ## Integration leftovers
 
 - [ ] Extend session-driven lists to layer and unfiled views where useful.

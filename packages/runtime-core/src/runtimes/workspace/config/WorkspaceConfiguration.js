@@ -444,10 +444,12 @@ export default class WorkspaceConfiguration {
             throw new Error('scanOnStart must be a boolean');
         }
         const dataBackends = this.#workspace.dataBackends;
-        const next = { ...dataBackends[backendName], ...patch };
+        // A key patched to undefined is removed.
+        const next = Object.fromEntries(Object.entries({ ...dataBackends[backendName], ...patch }).filter(([, value]) => value !== undefined));
         dataBackends[backendName] = next;
         this.writeStoredBackends(dataBackends);
-        this.#workspace.emit('dataBackends.changed', { backend: backendName, config: this.#workspace.dataBackends[backendName] });
+        // The event reaches every socket that may read the workspace: no credentials in it.
+        this.#workspace.emit('dataBackends.changed', { backend: backendName, config: redactSecrets(this.#workspace.dataBackends[backendName]) });
         if (this.#runtime.state.storedIndex?.isRunning) {
             await this.#runtime.state.storedIndex.applyBackendConfig(backendName, this.runtimeBackends()[backendName], this.#runtime.state.withoutSecrets && containsSecrets(next) ? { ...patch, enabled: false } : patch).catch((err) =>
                 this.#runtime.state.logger.warn({ workspaceId: this.#workspace.id, backend: backendName, error: err.message }, 'Failed to apply data-backend config'),

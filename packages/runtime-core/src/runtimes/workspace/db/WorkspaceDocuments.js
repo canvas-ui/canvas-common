@@ -293,6 +293,11 @@ export default class WorkspaceDocuments {
         });
     }
 
+    /** Which of `ids` name a stored document, in whatever tree it is filed. */
+    existingDocumentIds(ids) {
+        return this.#runtime.getActiveDb().existingIds(parseDocumentIdArray(ids, 'Document ID array'));
+    }
+
     async putMany(records, { context = '/', directory = null, features = [], attributes, allowBackendsWrite = false, createPath = true, returnDetails = false } = {}) {
         this.#assertBackendsWriteAllowed(directory, allowBackendsWrite);
         this.#assertDestinationPaths(context, directory, createPath);

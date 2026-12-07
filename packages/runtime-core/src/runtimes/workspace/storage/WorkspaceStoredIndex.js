@@ -23,7 +23,7 @@ export class WorkspaceStoredIndex {
     static HOME_STORED_BACKEND = HOME_STORED_BACKEND;
     static DATA_BLOB_BACKEND = DATA_BLOB_BACKEND;
 
-    constructor({ rootPath, cachePath, dataPath, homePath, storedRootPath, internalPaths = [], dataBackends = {}, workspaceId, device = null, logger, put, unlink, getBackendsTreeSelector, getDb, describeImapLocation = null, destroyImapLocation = null, lockBackendNode = null, unlockBackendNode = null, insertBackendPath = null, labelBackendNode = null, moveBackendPath = null, pruneBackendPath = null, sweepBackendPaths = null, onResyncStateChange = null, persistBackendConfig = null, getOrphanRetentionDays = null, getOrphanPolicy = null, getCasStores = null, getPrimaryStore = null, onBackendChanged = null, policyDirectoryMove = null, policyRemove = null, onLocationsRemoved = null, onRemovalReady = null, replicaOwnerGuard = null }) {
+    constructor({ rootPath, cachePath, dataPath, homePath, storedRootPath, internalPaths = [], dataBackends = {}, workspaceId, device = null, logger, put, unlink, getBackendsTreeSelector, getDb, describeImapLocation = null, destroyImapLocation = null, lockBackendNode = null, unlockBackendNode = null, insertBackendPath = null, labelBackendNode = null, moveBackendPath = null, pruneBackendPath = null, sweepBackendPaths = null, onResyncStateChange = null, persistBackendConfig = null, getOrphanRetentionDays = null, getOrphanPolicy = null, getCasStores = null, getPrimaryStore = null, getServerCredentials = null, onBackendChanged = null, policyDirectoryMove = null, policyRemove = null, onLocationsRemoved = null, onRemovalReady = null, replicaOwnerGuard = null }) {
         this.#runtime = { state: createIndexState() };
         this.#runtime.transfers = new Transfers(this, this.#runtime);
         this.#runtime.objects = new Objects(this, this.#runtime);
@@ -73,6 +73,7 @@ export class WorkspaceStoredIndex {
         this.#runtime.state.getOrphanPolicy = getOrphanPolicy;
         this.#runtime.state.getCasStores = getCasStores;
         this.#runtime.state.getPrimaryStore = getPrimaryStore;
+        this.#runtime.state.getServerCredentials = getServerCredentials;
         this.#runtime.state.onLocationsRemoved = onLocationsRemoved;
         this.#runtime.state.onRemovalReady = onRemovalReady;
         this.#runtime.state.replicaOwnerGuard = replicaOwnerGuard;
@@ -169,6 +170,7 @@ export class WorkspaceStoredIndex {
             await this.#runtime.state.operations.run('start.backends', () => this.#runtime.backends.registerConfiguredBackends());
 
             this.#bindEvents();
+            this.#runtime.backends.uploadMissedBlobs();
             // Workspace launches background catch-up after becoming active.
             // Keep chokidar's ignoreInitial watcher running: scans reconcile the
             // snapshot while the watcher continues to capture live edits.
@@ -188,6 +190,8 @@ export class WorkspaceStoredIndex {
         await Promise.all([...this.#runtime.state.backendNamespaces.values()]);
         for (const timer of this.#runtime.state.prunePending.values()) clearTimeout(timer);
         this.#runtime.state.prunePending.clear();
+        for (const timer of this.#runtime.state.storeChecks) clearTimeout(timer);
+        this.#runtime.state.storeChecks.clear();
         this.#unbindEvents();
         await this.#runtime.state.documentMutations;
         if (!this.#runtime.state.stored) return;

@@ -7,13 +7,13 @@
 
 export const debounce = 3000;
 
-export default async function hook({ payloads, classify, workspace, agent, logger }) {
+export default async function hook({ payloads, classify, paths, agent, logger }) {
   const ids = payloads
     .filter((p) => classify(p).inPath('/to-sort'))
     .flatMap((p) => p?.ids || (p?.id != null ? [p.id] : []));
   if (ids.length === 0) { return; }
 
-  const treePaths = (await workspace.listTrees?.('context'))?.map((t) => t.path) || [];
+  const treePaths = await paths.list();
 
   const reply = await agent('lucy',
     `${ids.length} new tab(s) landed in /to-sort (ids: ${ids.join(', ')}).\n` +

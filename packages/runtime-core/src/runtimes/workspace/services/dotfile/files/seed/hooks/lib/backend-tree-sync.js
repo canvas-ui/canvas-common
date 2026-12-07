@@ -38,15 +38,15 @@ export const DEFAULTS = {
     skipDotfolders: true,
 };
 
-// 'dir:/bar' → directory tree + '/bar'; 'ctx:/x' → context tree; bare path →
-// the hook context's tree (context).
-function resolveTargetTree(ctx, target) {
+// 'dir:/bar' → the directory tree + '/bar'; '<tree name>:/x' → that tree;
+// 'ctx:/x' or a bare path → the default context tree (`tree` undefined, which
+// is what ctx.paths takes for it).
+function resolveTargetTree(target) {
     const raw = String(target || '/');
     const qualifier = raw.match(/^([A-Za-z][\w-]*):(?=\/|$)/);
-    if (!qualifier) { return { tree: ctx.tree, target: raw || '/' }; }
+    if (!qualifier) { return { tree: undefined, label: 'context', target: raw || '/' }; }
     const name = ({ ctx: 'context', dir: 'directory' })[qualifier[1]] || qualifier[1];
-    const tree = name === 'context' ? ctx.tree : ctx.workspace?.getTree?.(name);
-    return { tree, target: raw.slice(qualifier[0].length) || '/' };
+    return { tree: name === 'context' ? undefined : name, label: name, target: raw.slice(qualifier[0].length) || '/' };
 }
 
 // Manual runs (webui Run / POST /hooks/run) may carry the config in the
@@ -80,12 +80,10 @@ function isUnderDotfolder(rel) {
  * @returns {Promise<{ backend, target, dirs, inserted, pruned, skipped } | null>}
  */
 export async function syncBackendTree(ctx, overrides = {}) {
-    const { logger, backendShape } = ctx;
+    const { logger, backendShape, paths } = ctx;
     const cfg = { ...DEFAULTS, ...payloadOverrides(ctx.payload), ...overrides };
-    const resolved = resolveTargetTree(ctx, cfg.target);
-    const tree = resolved.tree;
-    cfg.target = resolved.target;
-    if (!tree) { logger.warn(`backend-tree-sync: no tree for target ${overrides.target ?? cfg.target} (workspace inactive?)`); return null; }
+    const { tree, label, target } = resolveTargetTree(cfg.target);
+    cfg.target = target;
     const subdir = normalizeSubdir(cfg.subdir);
 
     const shape = await backendShape(cfg.backend);
@@ -94,6 +92,7 @@ export async function syncBackendTree(ctx, overrides = {}) {
         return null;
     }
 
+    const existing = new Set(await paths.list(tree));
     let inserted = 0;
     let skipped = 0;
     const wanted = new Set();
@@ -107,8 +106,8 @@ export async function syncBackendTree(ctx, overrides = {}) {
         if (cfg.skipDotfolders && isUnderDotfolder(dir)) { skipped++; continue; }
         const path = joinPath(cfg.target, dir);
         wanted.add(path);
-        if (tree.pathExists(path)) { continue; }
-        const res = await tree.insertPath(path);
+        if (existing.has(path)) { continue; }
+        const res = await paths.insert(path, tree);
         if (res?.error) { logger.warn(`backend-tree-sync: insert ${path} failed: ${res.error}`); continue; }
         inserted++;
     }
@@ -117,21 +116,21 @@ export async function syncBackendTree(ctx, overrides = {}) {
     if (cfg.prune) {
         const prefix = cfg.target === '/' ? '/' : `${cfg.target}/`;
         // Deepest first so a subtree is removed leaf-by-leaf.
-        const existing = (tree.paths || [])
+        const stale = [...existing]
             .filter((p) => p !== cfg.target && p.startsWith(prefix) && !wanted.has(p))
             .sort((a, b) => b.length - a.length);
-        for (const path of existing) {
+        for (const path of stale) {
             // A parent of a wanted path is still needed even if not a dir itself.
             if ([...wanted].some((w) => w.startsWith(`${path}/`))) { continue; }
-            const res = await tree.removePath(path, true);
+            const res = await paths.remove(path, { tree, recursive: true });
             if (res?.error) { logger.warn(`backend-tree-sync: prune ${path} failed: ${res.error}`); continue; }
             pruned++;
         }
     }
 
     const source = subdir ? `${cfg.backend}/${subdir}` : cfg.backend;
-    const summary = { backend: cfg.backend, subdir, target: cfg.target, tree: tree.name, dirs: wanted.size, inserted, pruned, skipped };
-    logger.info(`backend-tree-sync: ${source} → ${tree.name}:${cfg.target}: ${wanted.size} folders, ${inserted} inserted, ${pruned} pruned, ${skipped} skipped`);
+    const summary = { backend: cfg.backend, subdir, target: cfg.target, tree: label, dirs: wanted.size, inserted, pruned, skipped };
+    logger.info(`backend-tree-sync: ${source} → ${label}:${cfg.target}: ${wanted.size} folders, ${inserted} inserted, ${pruned} pruned, ${skipped} skipped`);
     return summary;
 }
 
@@ -141,18 +140,16 @@ export async function syncBackendTree(ctx, overrides = {}) {
  * Returns the inserted context path, or null when the event was not ours.
  */
 export async function syncInsertedPath(ctx, overrides = {}) {
-    const { payload, workspace, logger } = ctx;
+    const { payload, workspace, logger, paths } = ctx;
     const cfg = { ...DEFAULTS, ...overrides };
-    const resolved = resolveTargetTree(ctx, cfg.target);
-    const tree = resolved.tree;
-    cfg.target = resolved.target;
-    if (!tree || !payload?.path) { return null; }
+    const { tree, target } = resolveTargetTree(cfg.target);
+    cfg.target = target;
+    if (!payload?.path) { return null; }
     const subdir = normalizeSubdir(cfg.subdir);
 
     // Only the backends tree, only our backend's subtree.
-    const backendsTreeName = workspace.getBackendsTree?.()?.name;
-    if (!backendsTreeName || payload.treeName !== backendsTreeName) { return null; }
-    const root = workspace.getBackendTreeRoot?.(cfg.backend);
+    if (!workspace.backendsTree || payload.treeName !== workspace.backendsTree) { return null; }
+    const root = await workspace.getBackendTreeRoot(cfg.backend);
     if (!root || !payload.path.startsWith(`${root}/`)) { return null; }
 
     let rel = payload.path.slice(root.length + 1);
@@ -162,8 +159,8 @@ export async function syncInsertedPath(ctx, overrides = {}) {
     }
     if (cfg.skipDotfolders && isUnderDotfolder(rel)) { return null; }
     const path = joinPath(cfg.target, rel);
-    if (tree.pathExists(path)) { return null; }
-    const res = await tree.insertPath(path);
+    if (await paths.exists(path, tree)) { return null; }
+    const res = await paths.insert(path, tree);
     if (res?.error) { logger.warn(`backend-tree-sync: insert ${path} failed: ${res.error}`); return null; }
     logger.debug(`backend-tree-sync: ${payload.path} → ${path}`);
     return path;

@@ -19,6 +19,7 @@ import {
 } from './constants.js';
 import { findWorkspaceConfigPath, workspaceConfigPathFor } from './discovery.js';
 import { portableWorkspaceConfig } from './portable-config.js';
+import { storedWithPrimaryBucket } from '../storage/s3-backend-config.js';
 
 /** `<owner>@<host>:<name><path>`, the address a workspace is known by. */
 export function constructWorkspaceReference(userIdentifier, workspaceSlug, host = WORKSPACE_DEFAULT_HOST, path = '') {
@@ -38,12 +39,17 @@ export function sanitizeWorkspaceName(name) {
  * A `home`-layout workspace may wrap a folder the user already has (only a
  * `.workspace/` dir is added); `full` would scatter home/, db/, data/ … through
  * existing files, so it requires a new folder.
+ *
+ * `primaryStore` connects an S3 bucket as the workspace's primary data store
+ * from its first start (see storedWithPrimaryBucket for its fields).
  * @returns {Promise<Object>} the workspace config (with rootPath/configPath)
  */
-export async function initializeWorkspaceFolder(workspaceDir, { name, owner, host = WORKSPACE_DEFAULT_HOST, ...options } = {}) {
+export async function initializeWorkspaceFolder(workspaceDir, { id = uuidv4(), name, owner, host = WORKSPACE_DEFAULT_HOST, primaryStore = null, ...options } = {}) {
     if (!workspaceDir || !name || !owner) throw new Error('A folder, name and owner are required');
     const sanitizedName = sanitizeWorkspaceName(name);
     const layout = normalizeWorkspaceLayout(options.layout);
+    // Checked before anything is created: a refused store leaves no folder behind.
+    const stored = primaryStore ? storedWithPrimaryBucket(workspaceStoredDefault(layout), primaryStore) : workspaceStoredDefault(layout);
 
     if (existsSync(workspaceDir)) {
         if (findWorkspaceConfigPath(workspaceDir)) throw new Error(`Directory is already a workspace: ${workspaceDir}`);
@@ -58,7 +64,7 @@ export async function initializeWorkspaceFolder(workspaceDir, { name, owner, hos
     const configPath = workspaceConfigPathFor(workspaceDir, layout);
     const now = new Date().toISOString();
     const config = {
-        id: uuidv4(),
+        id,
         name: sanitizedName,
         label: options.label || sanitizedName,
         // Folder structure: fixed at creation, drives the internals/services
@@ -83,13 +89,7 @@ export async function initializeWorkspaceFolder(workspaceDir, { name, owner, hos
         internals: { ...workspaceInternals(layout) },
         // services.stored carries the storage config (root/cache/sync/backends);
         // the layout builders already return fresh (deep-cloned) objects.
-        services: options.services || {
-            ...workspaceServices(layout),
-            stored: {
-                ...workspaceStoredDefault(layout),
-                ...(options.dataBackends ? { backends: options.dataBackends } : {}),
-            },
-        },
+        services: { ...workspaceServices(layout), stored },
         links: options.links || {},
     };
 
