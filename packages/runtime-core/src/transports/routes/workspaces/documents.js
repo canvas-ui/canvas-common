@@ -871,7 +871,8 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       const spec = resolveScopeSelectors(destination, request.body);
       if (spec.directory && rejectBackendsWrite(reply, destination, spec.directory)) return reply;
       const result = await fastify.workspaceManager.copyDocument({ source, destination, documentId: request.body.documentId, spec, operationId: request.body.operationId, userId: request.user.id });
-      return new ResponseObject().created(result, 'Document copied').getResponse();
+      const response = new ResponseObject().created(result, 'Document copied');
+      return reply.code(response.statusCode).send(response.getResponse());
     } catch (error) {
       const response = ResponseObject.fromError(error, 'Workspace copy failed');
       return reply.code(response.statusCode).send(response.getResponse());
@@ -1648,7 +1649,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [authenticateContent],
     config: { mcp: {
       name: 'document_content_get',
-      description: 'Read the stored bytes of a file document, or the parsed body of an e-mail with format "email". Text comes back as body, PNG, JPEG, GIF and WebP images up to 5 MiB as image content, and other files up to 64 KiB as base64 in bodyBase64; anything larger is refused with its size and a download URL. Only documents with a storage location have content; notes, links and tasks answer 404 here and are read with document_get.',
+      description: 'Read the stored bytes of a file document, or the parsed body of an e-mail with format "email". Text comes back as body. Binary files up to 10 MiB before encoding come back as image content for PNG, JPEG, GIF and WebP or as base64 in bodyBase64 for other types. Larger binary files return their size and a download URL. Only documents with a storage location have content; notes, links and tasks answer 404 here and are read with document_get.',
       args: {
         ...arg.workspace, ...arg.document,
         url: { description: 'Read one attachment or one stored copy instead of the primary content: a url from the document\'s data.attachments or locations.' },
@@ -1914,7 +1915,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'document_location_list',
-      description: 'List where the bytes of a file document are stored (storage backends and devices) and whether each copy is reachable. This is about storage; for the tree paths a document is filed under use document_path_list.',
+      description: 'List the recorded storage locations of a file document. To check a copy, pass its url to document_content_get. This is about storage; for the tree paths a document is filed under use document_path_list.',
       args: { ...arg.workspace, ...arg.document },
       only: [],
     } },

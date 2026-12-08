@@ -8,12 +8,8 @@ import { publicBaseUrl } from '../lib/public-url.js';
 export const mcpResource = request => `${publicBaseUrl(request)}${endpoint}`;
 export const mcpResourceMetadataUrl = request => `${publicBaseUrl(request)}/.well-known/oauth-protected-resource${endpoint}`;
 const prefix = '/rest/v2';
-// Binary answers: images up to the model image limit travel as image content,
-// other bytes as base64 text only while they fit a tool result.
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-const BINARY_MAX_BYTES = 64 * 1024;
-const formatBytes = bytes => bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+const BINARY_MAX_BYTES = 10 * 1024 * 1024;
 const passHeaders = ['content-type', 'accept', 'range', 'if-match', 'if-none-match', 'upload-offset', 'x-canvas-mtime'];
 const pattern = url => new RegExp(`^${url.split(/(:\w+|\*)/).map(part => part === '*' ? '.*' : part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')}/?$`);
 
@@ -62,7 +58,7 @@ const apiTools = [
     },
     {
         name: 'api_request',
-        description: 'Call a REST route from api_route_list with your token. Prefer a named tool when one exists. Returns statusCode, headers and body. Binary answers come back as image content (PNG, JPEG, GIF, WebP up to 5 MiB) or as bodyBase64 up to 64 KiB; larger ones are refused with a download URL.',
+        description: 'Call a REST route from api_route_list with your token. Prefer a named tool when one exists. Returns the REST HTTP statusCode, headers and body. Binary answers up to 10 MiB before base64 encoding come back as image content (PNG, JPEG, GIF, WebP) or bodyBase64. Larger answers include a download URL.',
         inputSchema: { type: 'object', additionalProperties: false, required: ['method', 'path'], properties: {
             method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
             path: { type: 'string', description: 'Path as listed by api_route_list with its :parameters filled in and URL-encoded, e.g. /workspaces/universe/pins.' },
@@ -157,12 +153,11 @@ export function installMcp(app) {
         const mimeType = type.split(';')[0].trim().toLowerCase();
         const bytes = response.rawPayload;
         const meta = { statusCode: response.statusCode, contentType: type, size: bytes.length };
-        if (response.statusCode < 400 && IMAGE_TYPES.has(mimeType) && bytes.length <= IMAGE_MAX_BYTES) {
-            return { structuredContent: meta, isError: false, content: [{ type: 'text', text: JSON.stringify(meta) }, { type: 'image', data: bytes.toString('base64'), mimeType }] };
-        }
         if (bytes.length > BINARY_MAX_BYTES) {
-            const limit = IMAGE_TYPES.has(mimeType) ? IMAGE_MAX_BYTES : BINARY_MAX_BYTES;
-            return { isError: true, content: [{ type: 'text', text: `The response is ${formatBytes(bytes.length)} of ${mimeType}, over the ${formatBytes(limit)} a tool result carries. Download it with your bearer token from ${baseUrl}${request.url}` }] };
+            return { isError: true, content: [{ type: 'text', text: `The response is ${bytes.length} bytes of ${mimeType}, over the 10 MiB tool result limit. Download it with your bearer token from ${baseUrl}${request.url}` }] };
+        }
+        if (response.statusCode < 400 && IMAGE_TYPES.has(mimeType)) {
+            return { structuredContent: meta, isError: false, content: [{ type: 'text', text: JSON.stringify(meta) }, { type: 'image', data: bytes.toString('base64'), mimeType }] };
         }
         const payload = { ...meta, bodyBase64: bytes.toString('base64') };
         return { structuredContent: payload, isError: response.statusCode >= 400, content: [{ type: 'text', text: JSON.stringify(payload) }] };
