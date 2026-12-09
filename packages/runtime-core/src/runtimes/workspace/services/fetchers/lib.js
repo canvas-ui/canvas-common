@@ -4,11 +4,12 @@ import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
 import { sanitizeSegment, MIME_EXTENSIONS } from '../hooks/key-utils.js';
+import { publicFetch } from '../../../../utils/ssrf-guard.js';
 
 // Helpers shared by fetcher drivers. Nothing here knows about rules, documents
 // or backends — plain "run a tool / walk a directory / name a file" utilities.
 
-export const USER_AGENT = 'canvas-server download rule';
+export const USER_AGENT = 'canvas-server download';
 
 export function hostOf(url) {
     try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return null; }
@@ -23,7 +24,7 @@ export async function headContentType(url) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
-        const res = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: controller.signal });
+        const res = await publicFetch(url, { method: 'HEAD', signal: controller.signal }, { allowHttp: true });
         return String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() || null;
     } finally {
         clearTimeout(timer);

@@ -8,10 +8,17 @@ import { resolveKind, getFetcher } from '../fetchers/index.js';
 import { listFiles } from '../fetchers/lib.js';
 import { filedPaths } from '../../db/placements.js';
 import { parseRulePath } from './rule-paths.js';
+import { assertPublicUrl } from '../../../../utils/ssrf-guard.js';
+
+/** The http(s) link a document points at (`data.url`, else `data.uri`), '' when none. */
+export function documentLinkUrl(doc) {
+    const url = [doc?.data?.url, doc?.data?.uri].find(value => typeof value === 'string' && value.trim());
+    return url && /^https?:\/\//i.test(url.trim()) ? url.trim() : '';
+}
 
 /**
  * The `download` rule action: fetch what a link (tab / bookmark / any document
- * with `data.url`) points at and file the result as a real file.
+ * with `data.url` or `data.uri`) points at and file the result as a real file.
  *
  *   { "action": "download", "to": "workspace:home", "folder": "Downloads",
  *     "kind": "auto", "recursive": true, "insert": "/media/saved", "tags": [] }
@@ -21,8 +28,8 @@ import { parseRulePath } from './rule-paths.js';
  * The drivers own the how (canvas-captured, yt-dlp, wget, plain HTTP); this action owns the
  * where: placement under a backend, the file document, and idempotency.
  *
- *   auto     — arXiv → PDF; YouTube & co. → video; image/video/PDF URLs → the
- *              file itself; anything else → the page.
+ *   auto     — arXiv → PDF; YouTube & co. → video; links that serve anything
+ *              but an HTML page → the file itself; HTML pages → the page.
  *   file     — the URL's bytes as-is (aliases: image, arxiv).
  *   video    — yt-dlp (best video+audio, merged). `format` overrides.
  *   page     — one offline HTML file from the workspace capture service.
@@ -57,7 +64,7 @@ export async function download(action, options) {
     const { workspace, doc } = options;
     let active = activeDownloads.get(workspace);
     if (!active) { active = new Map(); activeDownloads.set(workspace, active); }
-    const keys = [`url:${typeof doc?.data?.url === 'string' ? doc.data.url.trim() : doc?.id}`];
+    const keys = [`url:${documentLinkUrl(doc) || doc?.id}`];
     const title = pageTitle(doc?.data?.title);
     if (title) keys.push(`title:${title}`);
     const pending = keys.map(key => active.get(key)).filter(Boolean);
@@ -142,8 +149,8 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     if ((scope.rule?.when?.path || scope.rule?.when?.pathExact || scope.rule?.when?.eventPathExact) && !scope.match) {
         return { status: 'skipped', error: 'No matching filing destination' };
     }
-    const url = typeof doc?.data?.url === 'string' ? doc.data.url.trim() : '';
-    if (!/^https?:\/\//i.test(url)) { logger.debug(`rule download: ${doc.id} has no http(s) url, skipping`); return; }
+    const url = documentLinkUrl(doc);
+    if (!url) return { status: 'skipped', error: 'Document has no http(s) link' };
 
     if (action.recursive === true && !scope.match) throw new Error('Recursive download requires an explicit filing-path match');
 
@@ -240,6 +247,9 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     }
     const fetcher = getFetcher(kind);
     const fetchUrl = fetcher.resolveUrl(url);
+    // The file driver re-checks every hop and the resolved address; wget,
+    // yt-dlp and the capture service get this literal check only.
+    assertPublicUrl(fetchUrl, { allowHttp: true });
     const timeoutMs = Math.min(Math.max(5, Number(action.timeout) || DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S) * 1000;
     const maxBytes = Math.max(1024, Number(action.maxBytes) || DEFAULT_MAX_BYTES);
 

@@ -4,6 +4,7 @@ import BackfillJobs from './backfill-jobs.js';
 import EventEmitter from 'eventemitter2';
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { createLogger } from '../../../../utils/log.js';
 import { classifyDocument } from '../../db/classifier.js';
 import { filedTreePaths } from '../../db/placements.js';
@@ -562,6 +563,39 @@ class HookService extends EventEmitter {
             workspaceId: workspace.id, actionId, origin: 'user', depth: 0,
         });
         return next;
+    }
+
+    /**
+     * Run rule actions on one document now, because a user asked (the
+     * document menu's "Download to workspace"). Logged in the Activity run
+     * log like any rule run, with trigger 'manual'. Writes carry the user's
+     * origin, so the workspace's rules act on what the actions create.
+     * @param {number} docId
+     * @param {Object[]} actions - rule `then` entries
+     * @param {Object} [options]
+     * @param {string} [options.handler='manual'] - run-log handler name
+     * @param {string} [options.title] - run-log description
+     * @returns {Promise<Object[]>} one result per action: { action, status, error?, documentId? }
+     */
+    async runDocumentActions(docId, actions, { handler = 'manual', title = null } = {}) {
+        const workspace = this.#workspace;
+        const document = await workspace.get(docId);
+        if (!document) { throw Object.assign(new Error(`Document ${docId} not found`), { statusCode: 404 }); }
+        const event = 'document.manual';
+        const payload = { document, eventId: randomUUID(), origin: 'user', depth: 0 };
+        const context = this.#buildHookContext(workspace, event, payload, 'user', handler);
+        context.ruleMatch = null;
+        const t0 = Date.now();
+        const trace = createRunTrace(logger);
+        const results = await executeRuleActions({ id: handler, description: title, then: actions }, context, trace.logger);
+        this.runLog?.append({
+            ...this.#baseRecord(event, payload, 'manual'),
+            handlerType: 'rule', handler,
+            durationMs: Date.now() - t0,
+            status: results.some((a) => a.status === 'error') ? 'error' : 'ok',
+            actions: results, trace: trace.lines,
+        });
+        return results;
     }
 
     /** The bulk decision that is running or ran last, or null. */

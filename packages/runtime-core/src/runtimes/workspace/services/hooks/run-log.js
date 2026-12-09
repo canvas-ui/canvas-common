@@ -15,7 +15,7 @@ import crypto from 'crypto';
  * (replay reloads the live document by id).
  *
  * Record shape (one line):
- *   { runId, ts, trigger: 'event'|'backfill'|'replay',
+ *   { runId, ts, trigger: 'event'|'backfill'|'replay'|'approval'|'manual',
  *     event, eventId, origin, depth, batch,
  *     handlerType: 'hook'|'rule', handler,      // file path rel. hooks/ | rule id
  *     docIds: number[], durationMs,

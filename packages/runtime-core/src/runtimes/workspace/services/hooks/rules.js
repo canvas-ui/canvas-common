@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import { spawn } from 'child_process';
 import { isDisabledFile } from './naming.js';
 import { sanitizeSegment, joinKey, MIME_EXTENSIONS } from './key-utils.js';
-import { download } from './download.js';
+import { download, documentLinkUrl } from './download.js';
 import { extractAttachments, emailDate } from './attachments.js';
 import { sendFile } from './send-file.js';
 import { classifyDocument } from '../../db/classifier.js';
@@ -566,7 +566,7 @@ const ACTIONS = {
             }
         }
         if (!placement && mode === 'copy' && !sources.length && doc.schema !== 'data/schema/file'
-            && /^https?:\/\//i.test(doc.data?.url || '') && !(await workspace.documentByteEndpoints(doc)).length) {
+            && documentLinkUrl(doc) && !(await workspace.documentByteEndpoints(doc)).length) {
             return ACTIONS.download(action, args);
         }
         if (action.autoLink === true && !placement) {
@@ -1077,8 +1077,8 @@ async function runActions(rule, { workspace, doc, payload, context, scope, logge
             // for link and unlink, the storage URL for store.
             const targets = Array.isArray(outcome?.targets) && outcome.targets.length ? outcome.targets.map(String) : null;
             results.push(outcome && typeof outcome === 'object' && outcome.status === 'skipped'
-                ? { action: action.action, status: 'skipped', ...(outcome.error ? { error: String(outcome.error) } : {}) }
-                : { action: action.action, status: 'ok', ...(targets ? { targets } : {}) });
+                ? { action: action.action, status: 'skipped', ...(outcome.error ? { error: String(outcome.error) } : {}), ...(outcome.documentId != null ? { documentId: outcome.documentId } : {}) }
+                : { action: action.action, status: 'ok', ...(targets ? { targets } : {}), ...(outcome?.documentId != null ? { documentId: outcome.documentId } : {}) });
         } catch (err) {
             logger.warn(`rule ${rule.id || '?'} action ${action.action} failed: ${err.message}`);
             results.push({ action: action.action, status: 'error', error: err.message });

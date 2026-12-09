@@ -2,12 +2,17 @@
 
 import dns from 'node:dns';
 import { isIP } from 'node:net';
-import { Agent } from 'undici';
+import { Agent, fetch as undiciFetch } from 'undici';
 
-// Shared SSRF guard for server-side outbound fetches (remote workspace import,
-// and any future proxy). Mirrors the model proven in transports/routes/pdf-proxy.js:
-// reject private/loopback/link-local destinations both up front (URL literal)
-// and at connection time (inside the DNS lookup, which also covers rebinding).
+// Shared SSRF guard for server-side outbound fetches (link downloads, the PDF
+// preview proxy, remote workspace import): reject private/loopback/link-local
+// destinations both up front (URL literal) and at connection time (inside the
+// DNS lookup, which also covers rebinding).
+//
+// guardedDispatcher is an undici Agent from the `undici` package. Node's
+// global fetch bundles its own undici with a different dispatcher interface
+// and rejects it ("invalid onRequestStart method"): always pair it with the
+// package's fetch, exported here as dispatcherFetch.
 
 export function isPrivateAddress(address) {
   if (address.includes(':')) {
@@ -74,3 +79,29 @@ function guardedLookup(hostname, options, callback) {
 
 export { guardedLookup };
 export const guardedDispatcher = new Agent({ connect: { lookup: guardedLookup } });
+export { undiciFetch as dispatcherFetch };
+
+const REDIRECTS = [301, 302, 303, 307, 308];
+
+/**
+ * fetch() for a public URL. Redirects are followed by hand so every hop passes
+ * assertPublicUrl: the lookup guard never runs for IP-literal hosts.
+ * @param {string} rawUrl
+ * @param {Object} [init] - fetch init; `redirect` and `dispatcher` are set here
+ * @param {Object} [opts]
+ * @param {boolean} [opts.allowHttp=false]
+ * @param {number} [opts.maxRedirects=5]
+ * @returns {Promise<Response>} the final response; `url` is the last hop
+ */
+export async function publicFetch(rawUrl, init = {}, { allowHttp = false, maxRedirects = 5 } = {}) {
+  let url = assertPublicUrl(rawUrl, { allowHttp }).href;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await undiciFetch(url, { ...init, redirect: 'manual', dispatcher: guardedDispatcher });
+    if (!REDIRECTS.includes(res.status)) return res;
+    await res.body?.cancel().catch(() => {});
+    const location = res.headers.get('location');
+    if (!location) throw new Error(`Redirect without a destination from ${url}`);
+    url = assertPublicUrl(new URL(location, url).href, { allowHttp }).href;
+  }
+  throw new Error('Too many redirects');
+}

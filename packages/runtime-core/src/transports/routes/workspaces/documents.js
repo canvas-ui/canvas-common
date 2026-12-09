@@ -1,6 +1,5 @@
 'use strict';
 
-import { downloadLink } from '../../../runtimes/workspace/services/download-link.js';
 import ResponseObject from '../../ResponseObject.js';
 import * as arg from '../../mcp/args.js';
 import Ajv from 'ajv';
@@ -1383,21 +1382,47 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     }
   });
 
+  // Download what a link document points at, as a related file filed beside
+  // it: the rule `download` action run once on request (services/hooks/download.js,
+  // drivers in services/fetchers). The link document stays.
+  //
+  // Body: { kind?: 'auto'|'file'|'page'|'website'|'video', depth?: 1–5 (website),
+  //         to?: backend address (default workspace:home), folder?: path on it }
+  // 200 { documentId, reused } · 422 when the download did not happen.
+  const DOWNLOAD_ARGS = ['kind', 'depth', 'to', 'folder'];
   fastify.post('/:docId/download', {
     onRequest: [fastify.authenticateClient],
-    schema: { params: { type: 'object', required: ['id', 'docId'], properties: { id: { type: 'string' }, docId: { type: 'string' } } } },
+    schema: {
+      params: { type: 'object', required: ['id', 'docId'], properties: { id: { type: 'string' }, docId: { type: 'string' } } },
+      body: {
+        type: ['object', 'null'],
+        properties: {
+          kind: { type: 'string', enum: ['auto', 'file', 'page', 'website', 'video'] },
+          depth: { type: 'integer', minimum: 1, maximum: 5 },
+          to: { type: 'string', minLength: 1 },
+          folder: { type: 'string', maxLength: 1024 },
+        },
+      },
+    },
   }, async (request, reply) => {
     const workspace = await getWorkspaceInstance(request, reply);
     if (!workspace) return reply;
     try {
-      const id = parseDocumentId(request.params.docId, 'Document ID');
-      const doc = await workspace.get(id);
-      if (!doc) {
-        const r = new ResponseObject().notFound('Document not found');
+      const unknown = Object.keys(request.body || {}).filter(key => !DOWNLOAD_ARGS.includes(key));
+      if (unknown.length) {
+        const r = new ResponseObject().badRequest(`Unknown argument ${unknown.join(', ')}; allowed arguments: ${DOWNLOAD_ARGS.join(', ')}`);
         return reply.code(r.statusCode).send(r.getResponse());
       }
-      const result = await downloadLink(workspace, doc);
-      const r = new ResponseObject().success(result, 'File downloaded to workspace');
+      const id = parseDocumentId(request.params.docId, 'Document ID');
+      const { kind = 'auto', depth, to = 'workspace:home', folder = '' } = request.body || {};
+      const action = { action: 'download', kind, to, ...(folder.trim() ? { folder: folder.trim() } : {}), ...(depth ? { depth } : {}) };
+      const [result] = await workspace.hooks.runDocumentActions(id, [action], { handler: 'download-link', title: 'Download to workspace' });
+      if (result.status === 'error' || result.documentId == null) {
+        const r = new ResponseObject().error(result.error || 'Nothing was downloaded', null, 422);
+        return reply.code(r.statusCode).send(r.getResponse());
+      }
+      const r = new ResponseObject().success({ documentId: result.documentId, reused: result.status === 'skipped' },
+        result.status === 'skipped' ? 'Already downloaded; returning the existing copy' : 'Downloaded to workspace');
       return reply.code(r.statusCode).send(r.getResponse());
     } catch (error) {
       fastify.log.error(error);

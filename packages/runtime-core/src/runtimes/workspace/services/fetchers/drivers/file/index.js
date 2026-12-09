@@ -6,16 +6,18 @@ import { pipeline } from 'stream/promises';
 import { Readable } from 'stream';
 import BaseFetcher from '../../BaseFetcher.js';
 import { filenameFromResponse, USER_AGENT } from '../../lib.js';
+import { publicFetch } from '../../../../../../utils/ssrf-guard.js';
 
 /**
- * file — the URL's bytes as-is. Direct links to images, videos, PDFs, archives;
+ * file — the URL's bytes as-is. Direct links to images, videos, PDFs, archives,
+ * and anything a HEAD probe reports as something other than an HTML page;
  * arXiv abs/ pages are rewritten to the paper PDF. `kind: image` and
  * `kind: arxiv` in a rule both land here.
  */
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|avif|bmp|heic|tiff?)(?:[?#].*)?$/i;
 const FILE_EXT_RE = /\.(pdf|zip|mp4|mkv|webm|mov|mp3|m4a|flac|wav|ogg)(?:[?#].*)?$/i;
-const FILE_MIME_PREFIXES = ['image/', 'video/', 'audio/', 'application/pdf', 'application/zip', 'application/octet-stream'];
+const PAGE_MIME_TYPES = ['text/html', 'application/xhtml+xml'];
 
 export function arxivPdfUrl(url) {
     const match = String(url || '').match(/arxiv\.org\/(?:abs|pdf)\/([\w.-]+?)(?:\.pdf)?(?:[?#].*)?$/i);
@@ -32,7 +34,7 @@ class FileFetcher extends BaseFetcher {
     }
 
     static matchesContentType(contentType) {
-        return Boolean(contentType) && FILE_MIME_PREFIXES.some((p) => contentType.startsWith(p));
+        return Boolean(contentType) && !PAGE_MIME_TYPES.includes(contentType);
     }
 
     static resolveUrl(url) {
@@ -40,9 +42,12 @@ class FileFetcher extends BaseFetcher {
     }
 
     static async fetch(url, { workDir, fallbackBase, maxBytes, signal }) {
-        const res = await fetch(url, { redirect: 'follow', signal, headers: { 'user-agent': USER_AGENT } });
-        if (!res.ok || !res.body) { throw new Error(`HTTP ${res.status} for ${url}`); }
-        const filename = filenameFromResponse(res, url, fallbackBase);
+        const res = await publicFetch(url, { signal, headers: { 'user-agent': USER_AGENT } }, { allowHttp: true });
+        if (!res.ok || !res.body) {
+            await res.body?.cancel().catch(() => {});
+            throw new Error(`HTTP ${res.status} for ${url}`);
+        }
+        const filename = filenameFromResponse(res, res.url || url, fallbackBase);
         const target = path.join(workDir, filename);
         let size = 0;
         const cap = async function* (source) {

@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { assertPublicUrl, guardedDispatcher } from '../../../utils/ssrf-guard.js';
+import { assertPublicUrl, guardedDispatcher, dispatcherFetch } from '../../../utils/ssrf-guard.js';
 import { validateWorkspaceConfig, findWorkspaceConfigPath } from '../config/discovery.js';
 import { portableWorkspaceConfig, validateImportPresentation } from '../config/portable-config.js';
 
@@ -171,7 +171,7 @@ export async function deleteExport(manager, userEmail, name) {
  *
  * Returns the registered index entry.
  */
-export async function importWorkspaceFromRemote(manager, { userId, userEmail, url, token, name, label, fetchImpl = fetch, allowInsecure = false, report = null }) {
+export async function importWorkspaceFromRemote(manager, { userId, userEmail, url, token, name, label, fetchImpl = dispatcherFetch, allowInsecure = false, report = null }) {
   validateImportPresentation({ name, label });
   // Phase/progress reporting is optional so direct callers (CLI, tests) can
   // ignore it; the REST layer passes a job reporter through.
@@ -252,7 +252,7 @@ export async function importWorkspaceFromRemote(manager, { userId, userEmail, ur
  * talk to one: the URL policy, the SSRF dispatcher pinning and the envelope
  * unwrapping must not drift apart between them.
  */
-function remoteApi({ url, token, allowInsecure = false, fetchImpl = fetch }) {
+function remoteApi({ url, token, allowInsecure = false, fetchImpl = dispatcherFetch }) {
   let parsedUrl;
   try {
     parsedUrl = allowInsecure
@@ -295,7 +295,7 @@ function remoteApi({ url, token, allowInsecure = false, fetchImpl = fetch }) {
  * Resolve {url, token} to the workspace the share token is bound to, without
  * transferring anything. Used to validate a remote reference before storing it.
  */
-export async function resolveRemoteToken({ url, token, allowInsecure = false, fetchImpl = fetch }) {
+export async function resolveRemoteToken({ url, token, allowInsecure = false, fetchImpl = dispatcherFetch }) {
   const { api } = remoteApi({ url, token, allowInsecure, fetchImpl });
   const info = await api('/rest/v2/workspaces/token-info');
   if (!info?.workspaceId) {
