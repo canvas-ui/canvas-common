@@ -4,7 +4,8 @@ import ResponseObject from '../../ResponseObject.js';
 import * as arg from '../../mcp/args.js';
 import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
 import { treeScopeBase } from '../../middleware/tree-scope.js';
-import { listWidgetTypes, uiFromWidgets, widgetsFromUi } from '../../../runtimes/workspace/db/canvas-widgets.js';
+import { listWidgets } from '@augmentd-labs/canvas-protocol';
+import { uiFromWidgets, uiWithWidget, widgetsFromUi } from '../../../runtimes/workspace/db/canvas-widgets.js';
 
 /**
  * Canvases of one workspace. A canvas is a tree layer of type `canvas`: a
@@ -117,6 +118,14 @@ export default async function workspaceCanvasRoutes(fastify) {
     throw inputError(`Canvas not found: ${wanted}. canvas_list shows the canvases of a workspace.`, 404);
   }
 
+  // An agent bound to a path changes a canvas only when every path it sits under is inside the binding.
+  function requireWholeCanvas(request, canvas) {
+    const base = treeScopeBase(request);
+    if (base && canvas.allPaths.some(path => !inside(base, path) || path === base)) {
+      throw inputError(`This canvas is also used outside the agent's bound scope (${base}); changing it needs a workspace-wide binding`, 403);
+    }
+  }
+
   const canvasArgs = {
     ...arg.workspace,
     ':canvas': { name: 'canvas', description: 'Canvas name or id, as canvas_list returns it.' },
@@ -168,11 +177,11 @@ export default async function workspaceCanvasRoutes(fastify) {
     onRequest: [fastify.authenticate, requireWorkspaceRead()],
     config: { mcp: {
       name: 'canvas_widget_list',
-      description: 'List the widget types a canvas can hold, with what each shows, its default size in grid cells and its config fields. Read it before setting widgets with canvas_create or canvas_update.',
+      description: 'List the widget types a canvas can hold, with what each shows, its default size in grid cells and the JSON Schema of its config. Read it before setting widgets with canvas_create, canvas_update or canvas_widget_update.',
       args: { ...arg.workspace },
     } },
   }, async (request, reply) => {
-    const types = listWidgetTypes();
+    const types = listWidgets();
     return send(reply, new ResponseObject().found(types, 'Widget types retrieved successfully', 200, types.length, types.length));
   });
 
@@ -243,7 +252,7 @@ export default async function workspaceCanvasRoutes(fastify) {
     onRequest: [fastify.authenticate, requireWorkspaceWrite()],
     config: { mcp: {
       name: 'canvas_update',
-      description: 'Change what a canvas shows: its widgets, saved query, label, description or colour, or rename it. Every screen showing the canvas updates live. Only the fields given change; widgets, when given, is the complete new list.',
+      description: 'Change what a canvas shows: its widgets, saved query, label, description or colour, or rename it. Every screen showing the canvas updates live. Only the fields given change; widgets, when given, is the complete new list. To change one widget and leave the others alone use canvas_widget_update.',
       args: canvasArgs,
     } },
     schema: {
@@ -260,10 +269,7 @@ export default async function workspaceCanvasRoutes(fastify) {
   }, async (request, reply) => {
     try {
       const { tree, canvas } = await findCanvas(request);
-      const base = treeScopeBase(request);
-      if (base && canvas.allPaths.some(path => !inside(base, path) || path === base)) {
-        throw inputError(`This canvas is also used outside the agent's bound scope (${base}); changing it needs a workspace-wide binding`, 403);
-      }
+      requireWholeCanvas(request, canvas);
       const { name, widgets, ...fields } = request.body;
       const updates = Object.fromEntries(['label', 'description', 'color', 'querySpec'].filter(key => fields[key] !== undefined).map(key => [key, fields[key]]));
       if (widgets !== undefined) updates.metadata = { ...canvas.metadata, ui: uiFromWidgets(widgets, canvas.metadata.ui) };
@@ -281,6 +287,42 @@ export default async function workspaceCanvasRoutes(fastify) {
       return send(reply, new ResponseObject().success(detail(updated), 'Canvas updated'));
     } catch (error) {
       return fail(reply, error, 'Failed to update canvas');
+    }
+  });
+
+  fastify.patch('/:canvas/widgets/:widget', {
+    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    config: { mcp: {
+      name: 'canvas_widget_update',
+      description: 'Change one widget of a canvas and leave the others as they are: its config (what it shows or plays), its position or its size. Screens showing the canvas update in place, so other widgets keep their state, e.g. a player keeps playing. The widget id comes from canvas_get.',
+      args: { ...canvasArgs, ':widget': { name: 'widget', description: 'Widget id, as canvas_get returns it.' } },
+    } },
+    schema: {
+      querystring: { type: 'object', properties: { tree: { type: 'string' } } },
+      body: {
+        type: 'object',
+        minProperties: 1,
+        additionalProperties: false,
+        properties: {
+          config: { type: 'object', description: 'Config fields to set, as canvas_widget_list describes them for the widget type. Fields left out keep their value; a field set to null is removed.' },
+          type: { type: 'string', description: 'Turn the widget into another type; its config starts empty.' },
+          x: { type: 'integer', minimum: 0, maximum: 11 },
+          y: { type: 'integer', minimum: 0 },
+          w: { type: 'integer', minimum: 1, maximum: 12 },
+          h: { type: 'integer', minimum: 1, maximum: 100 },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    try {
+      const { tree, canvas } = await findCanvas(request);
+      requireWholeCanvas(request, canvas);
+      const ui = uiWithWidget(canvas.metadata.ui, request.params.widget, request.body);
+      await tree.updateLayer(canvas.id, { metadata: { ...canvas.metadata, ui } });
+      const widget = widgetsFromUi(ui).find(entry => entry.id === request.params.widget);
+      return send(reply, new ResponseObject().success(widget, 'Widget updated'));
+    } catch (error) {
+      return fail(reply, error, 'Failed to update widget');
     }
   });
 
@@ -302,10 +344,7 @@ export default async function workspaceCanvasRoutes(fastify) {
   }, async (request, reply) => {
     try {
       const { tree, canvas } = await findCanvas(request);
-      const base = treeScopeBase(request);
-      if (base && canvas.allPaths.some(path => !inside(base, path) || path === base)) {
-        throw inputError(`This canvas is also used outside the agent's bound scope (${base}); changing it needs a workspace-wide binding`, 403);
-      }
+      requireWholeCanvas(request, canvas);
       const playback = playbackWith(canvas.metadata.playback, request.params.documentId, { position: request.body.position, duration: request.body.duration || 0 });
       await tree.updateLayer(canvas.id, { metadata: { ...canvas.metadata, playback } });
       return send(reply, new ResponseObject().success(playback, 'Playback position saved'));

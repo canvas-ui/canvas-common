@@ -166,3 +166,34 @@ export declare namespace events {
 export const WORKSPACE_INTERNAL_DIRNAME: '.workspace';
 export const DEFAULT_SYNC_EXCLUSIONS: readonly string[];
 export const WORKSPACE_INTERNAL_EXCLUSIONS: readonly string[];
+
+// widgets.js — the canvas widget catalog
+export const GRID_COLUMNS: 12;
+export interface WidgetSize { w: number; h: number; minW?: number; minH?: number; maxW?: number; maxH?: number }
+export interface WidgetConfigField {
+    type: 'string' | 'integer' | 'number' | 'boolean' | 'array';
+    description: string;
+    default?: unknown;
+    enum?: readonly string[];
+    minimum?: number;
+    maximum?: number;
+    maxLength?: number;
+    maxItems?: number;
+    items?: { type: string; minimum?: number };
+}
+export interface WidgetConfigSchema { type: 'object'; additionalProperties: false; properties: Record<string, WidgetConfigField> }
+export interface WidgetCatalogEntry {
+    title: string;
+    description: string;
+    /** Default and minimum size in grid cells. */
+    size: WidgetSize;
+    /** Share of the visible canvas the widget takes once the grid stacks to one column. */
+    mobileHeight?: number;
+    /** JSON Schema of the widget's config. */
+    config: WidgetConfigSchema;
+}
+export const WIDGETS: Readonly<Record<string, WidgetCatalogEntry>>;
+export function listWidgets(): Array<WidgetCatalogEntry & { type: string }>;
+export function defaultWidgetConfig(type: string): Record<string, unknown>;
+/** Sentences saying what is wrong with a widget of this type and config; empty when valid. */
+export function widgetProblems(type: string, config?: unknown): string[];
