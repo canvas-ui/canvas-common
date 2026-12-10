@@ -7,7 +7,7 @@ import * as arg from '../../mcp/args.js';
 import { mcpAlias } from '../../mcp/index.js';
 import workspaceTreeRoutes from './tree.js';
 import { requireWorkspaceRead, requireWorkspaceWrite as _requireWorkspaceWrite, requireWorkspaceAdmin } from '../../middleware/workspace-acl.js';
-import { enforceAgentBinding } from '../../middleware/agent-acl.js';
+import { enforceAgentBinding, visibleToAgent } from '../../middleware/agent-acl.js';
 import { enterRequestActor } from '../../../runtimes/workspace/runtime/actor.js';
 import { validateUser } from '../../auth/strategies.js';
 import { resolveWorkspaceAddress } from '../../middleware/address-resolver.js';
@@ -282,7 +282,8 @@ export default async function workspaceRoutes(fastify, _options) {
         return reply.code(response.statusCode).send(response.getResponse());
       }
 
-      const listed = await fastify.workspaceManager.listWorkspaces(request.user.id);
+      // An agent token bound to one workspace lists only that workspace.
+      const listed = visibleToAgent(request.resourceToken, await fastify.workspaceManager.listWorkspaces(request.user.id));
       const workspaces = request.query.view === 'summary' ? listed.map(workspaceSummary) : listed;
 
       // Return consistent ResponseObject format

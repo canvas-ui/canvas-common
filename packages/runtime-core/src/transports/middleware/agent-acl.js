@@ -56,6 +56,14 @@ export function clampPathToBase(basePath, requested) {
     return null;
 }
 
+const WORKSPACE_COLLECTION = /^\/rest\/v2\/workspaces(\/(scan|register))?$/;
+
+/** The workspaces an agent token may see in a list: its bound one, or all for a global binding. */
+export function visibleToAgent(binding, workspaces) {
+    if (binding?.type !== 'agent' || binding.workspaceId === '*') return workspaces;
+    return workspaces.filter((workspace) => workspace.id === binding.workspaceId);
+}
+
 function forbidden(reply, message) {
     const response = new ResponseObject().forbidden(message);
     return reply.code(response.statusCode).send(response.getResponse());
@@ -89,6 +97,14 @@ export async function enforceAgentBinding(request, reply) {
             logger.debug(`Agent ${binding.agentId} denied: workspace ${request.params.id} outside binding`);
             return forbidden(reply, 'Agent token is not bound to this workspace');
         }
+    }
+
+    // Workspace collection routes have no :id. Creating, scanning and
+    // registering workspaces is control plane; the list is narrowed to the
+    // binding by its route (a bound agent sees only its own workspace).
+    const urlPath = String(request.raw?.url || request.url || '').split('?')[0].replace(/\/+$/, '');
+    if (!request.params?.id && WORKSPACE_COLLECTION.test(urlPath) && request.method !== 'GET') {
+        return forbidden(reply, 'Agent tokens cannot create, scan or register workspaces');
     }
 
     // 2. Runtime operation permission
@@ -148,4 +164,4 @@ export async function rejectAgentTokens(request, reply) {
     }
 }
 
-export default { enforceAgentBinding, rejectAgentTokens, clampPathToBase };
+export default { enforceAgentBinding, rejectAgentTokens, clampPathToBase, visibleToAgent };

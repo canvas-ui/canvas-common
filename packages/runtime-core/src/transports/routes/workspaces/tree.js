@@ -173,6 +173,24 @@ export default async function workspaceTreeRoutes(fastify) {
     return null;
   }
 
+  // Folder instructions: plain-English guidance for agents in a layer's
+  // metadata.instructions. A path inherits the instructions of every path
+  // above it; they are collected root first at read time, never copied.
+  const instructionsOf = (layer) => {
+    const json = layer && typeof layer.toJSON === 'function' ? layer.toJSON() : layer;
+    const value = json?.metadata?.instructions;
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  };
+  function effectiveInstructions(tree, path) {
+    if (typeof tree.getLayerForPath !== 'function') return [];
+    const segments = path.split('/').filter(Boolean);
+    const prefixes = ['/', ...segments.map((_, i) => `/${segments.slice(0, i + 1).join('/')}`)];
+    return prefixes.flatMap((prefix) => {
+      const instructions = instructionsOf(tree.getLayerForPath(prefix));
+      return instructions ? [{ path: prefix, instructions }] : [];
+    });
+  }
+
   async function insertTreePath(tree, path, body = {}) {
     if (tree.type === 'context') {
       return await tree.insertPath(path, {
@@ -380,7 +398,7 @@ export default async function workspaceTreeRoutes(fastify) {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'tree_get',
-      description: 'Get a whole tree as nested nodes, each with its name, label, color and children. Use path_list when you only need the path strings.',
+      description: 'Get a whole tree as nested nodes, each with its name, label, color, metadata and children. metadata.instructions, when set, is guidance for agents about what belongs in that path; path_get also returns the instructions inherited from parent paths. Use path_list when you only need the path strings.',
       args: { ...arg.workspace, ...arg.tree },
     } },
   }, async (request, reply) => {
@@ -431,7 +449,7 @@ export default async function workspaceTreeRoutes(fastify) {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'path_get',
-      description: 'Get one tree path: its layer id, label, description, color, saved query and child paths. For the root use tree_get. To read the documents filed under a path use document_list.',
+      description: 'Get one tree path: its layer id, label, description, color, saved query, child paths and folder instructions. Read it before filing documents under a path: instructions is the guidance set on this path, effectiveInstructions lists it with the guidance inherited from the paths above, root first (e.g. /Accounting: "Store invoices only"). Follow them unless they conflict with permissions or with instructions from the user. For the root use tree_get. To read the documents filed under a path use document_list.',
       args: { ...arg.workspace, ...arg.tree, ...arg.treePath },
     } },
   }, async (request, reply) => {
@@ -444,7 +462,8 @@ export default async function workspaceTreeRoutes(fastify) {
         const responseObject = new ResponseObject().notFound(`Path not found: ${path}`);
         return reply.code(responseObject.statusCode).send(responseObject.getResponse());
       }
-      const responseObject = new ResponseObject().found(node, 'Tree path retrieved successfully');
+      const view = { ...node, instructions: instructionsOf(node), effectiveInstructions: effectiveInstructions(resolved.tree, path) };
+      const responseObject = new ResponseObject().found(view, 'Tree path retrieved successfully');
       return reply.code(responseObject.statusCode).send(responseObject.getResponse());
     } catch (error) {
       fastify.log.error(`Get workspace path error for ID ${request.params.id}: ${error.message}`);
@@ -523,6 +542,8 @@ export default async function workspaceTreeRoutes(fastify) {
           color: { anyOf: [{ type: 'string' }, { type: 'null' }] },
           querySpec: { type: 'object' },
           metadata: { type: 'object' },
+          // Sets metadata.instructions, keeping the rest of the metadata; null or '' clears it.
+          instructions: { anyOf: [{ type: 'string' }, { type: 'null' }] },
         },
       },
     },
@@ -564,8 +585,15 @@ export default async function workspaceTreeRoutes(fastify) {
       // Strip move/control fields (including schema-injected defaults)
       // so only real layer fields reach updateLayer — otherwise locked layers
       // reject presentation-only edits.
-      const { to, name, targetTreeNameOrTreeId, recursive, mergeDown, ...layerUpdates } = body;
+      const { to, name, targetTreeNameOrTreeId, recursive, mergeDown, instructions, ...layerUpdates } = body;
       void to; void name; void targetTreeNameOrTreeId; void recursive; void mergeDown;
+      if (instructions !== undefined) {
+        const metadata = { ...(layerUpdates.metadata ?? node.metadata ?? {}) };
+        const text = typeof instructions === 'string' ? instructions.trim() : '';
+        if (text) metadata.instructions = text;
+        else delete metadata.instructions;
+        layerUpdates.metadata = metadata;
+      }
       const updated = await resolved.tree.updateLayer(node.id, layerUpdates);
       const responseObject = new ResponseObject().success({
         ...(typeof updated.toJSON === 'function' ? updated.toJSON() : updated),
@@ -604,13 +632,14 @@ export default async function workspaceTreeRoutes(fastify) {
       },
       {
         name: 'path_update',
-        description: 'Change how a tree path is presented: label, description, color, saved query or metadata. This does not rename or move it; use path_rename or path_move for that.',
+        description: 'Change how a tree path is presented: label, description, color, saved query, metadata or its instructions for agents. This does not rename or move it; use path_rename or path_move for that.',
         args: { ...arg.workspace, ...arg.tree, ...arg.treePath,
           label: { description: 'Display label shown instead of the path segment name.' },
           color: { description: 'CSS color such as #3366ff, or null to clear it.' },
           querySpec: { description: 'Saved query of a canvas path, in the same shape as the arguments of document_find.' },
+          instructions: { description: 'Plain-English guidance for agents about this path and the paths below it, e.g. "Store invoices only; no receipts or bank statements." null or an empty string clears it. The rest of the metadata is kept.' },
         },
-        only: ['label', 'description', 'color', 'querySpec', 'metadata'],
+        only: ['label', 'description', 'color', 'querySpec', 'metadata', 'instructions'],
       },
     ] },
   }, updateTreePathHandler);

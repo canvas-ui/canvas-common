@@ -887,7 +887,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     config: { mcp: [
       {
         name: 'document_add',
-        description: 'Add new documents (notes, links, tasks and other typed documents) to a workspace and file them under a tree path. Each document is { schema, data }, where schema is a full id such as data/schema/note and data holds the fields of that type; schema_get lists them. A document whose content already exists is not duplicated: the existing one is filed under the path. To file documents that already exist by id, use document_link.',
+        description: 'Add new documents (notes, links, tasks and other typed documents) to a workspace and file them under a tree path. Each document is { schema, data }, where schema is a full id such as data/schema/note and data holds the fields of that type; schema_get lists them. A document whose content already exists is not duplicated: the existing one is filed under the path. To file documents that already exist by id, use document_link. Before filing under a path you have not checked yet, read its instructions with path_get.',
         args: {
           ...arg.workspace, ...arg.documentPath,
           documents: { description: 'One document or an array of documents, each { schema, data }, e.g. { "schema": "data/schema/note", "data": { "title": "Shopping", "content": "milk" } }.' },
@@ -898,7 +898,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       },
       {
         name: 'document_link',
-        description: 'File existing documents under a tree path by id, without changing their content. In a context tree, linking to /a/b makes the document a member of both a and b. Linking does not remove a document from the paths it is already in; to move a document, link it to the new path and then document_unlink it from the old one.',
+        description: 'File existing documents under a tree path by id, without changing their content. In a context tree, linking to /a/b makes the document a member of both a and b. Linking does not remove a document from the paths it is already in; to move a document, link it to the new path and then document_unlink it from the old one. Before filing under a path you have not checked yet, read its instructions with path_get.',
         args: { ...arg.workspace, ...arg.documentPath },
         only: ['documentIds', 'context', 'treeNameOrTreeId', 'treeType', 'createPath'],
         required: ['documentIds', 'context'],
