@@ -171,7 +171,7 @@ export const WORKSPACE_INTERNAL_EXCLUSIONS: readonly string[];
 export const GRID_COLUMNS: 12;
 export interface WidgetSize { w: number; h: number; minW?: number; minH?: number; maxW?: number; maxH?: number }
 export interface WidgetConfigField {
-    type: 'string' | 'integer' | 'number' | 'boolean' | 'array';
+    type: 'string' | 'integer' | 'number' | 'boolean' | 'array' | 'object';
     description: string;
     default?: unknown;
     enum?: readonly string[];
@@ -193,7 +193,29 @@ export interface WidgetCatalogEntry {
     config: WidgetConfigSchema;
 }
 export const WIDGETS: Readonly<Record<string, WidgetCatalogEntry>>;
-export function listWidgets(): Array<WidgetCatalogEntry & { type: string }>;
+/** The a2ui entry also carries `a2ui`: the guide an agent writes a surface from. */
+export function listWidgets(): Array<WidgetCatalogEntry & { type: string; a2ui?: A2uiGuide }>;
 export function defaultWidgetConfig(type: string): Record<string, unknown>;
 /** Sentences saying what is wrong with a widget of this type and config; empty when valid. */
 export function widgetProblems(type: string, config?: unknown): string[];
+
+// a2ui.js — A2UI v1.0 surfaces on canvases (the a2ui widget)
+export const A2UI_VERSION: '1.0';
+/** The catalog id of Canvas surfaces: the A2UI basic catalog plus Canvas components. */
+export const CANVAS_A2UI_CATALOG_ID: string;
+export const A2UI_COMPONENT_NAMES: readonly string[];
+export const A2UI_MAX_COMPONENTS: number;
+export const A2UI_MAX_CONFIG_BYTES: number;
+export interface A2uiGuide {
+    version: '1.0';
+    catalogId: string;
+    howTo: string;
+    guidelines: string;
+    /** Each component's description and its properties as one-line types. */
+    components: Record<string, { description: string; properties: Record<string, string> }>;
+    functions: Record<string, string>;
+    example: { components: Array<Record<string, unknown>>; dataModel: Record<string, unknown> };
+}
+export function a2uiGuide(): A2uiGuide;
+/** Sentences saying what is wrong with an a2ui widget config; empty when valid. */
+export function a2uiProblems(config?: unknown): string[];

@@ -1,5 +1,7 @@
 'use strict';
 
+import { A2UI_MAX_COMPONENTS, a2uiGuide, a2uiProblems } from './a2ui.js';
+
 /**
  * The widget catalog: every widget type a canvas can hold. One entry is what
  * a client needs to place the widget (title, size on the grid) and what a
@@ -104,6 +106,21 @@ export const WIDGETS = Object.freeze({
             autoplay: boolean('Start playing without a click. A browser may still wait for the user to press play.', false),
         }),
     },
+    a2ui: {
+        title: 'A2UI surface',
+        description: 'An interface the agent composes: text, rows and columns, cards, tabs, images, buttons and Canvas components (a data table, e-mails, documents), as one A2UI v1.0 surface. Use it to show data the other widgets cannot, such as a summary table. The a2ui field of this entry lists the components and how to write them.',
+        size: { w: 6, h: 6, minW: 2, minH: 2 },
+        mobileHeight: 0.8,
+        config: config({
+            components: {
+                type: 'array',
+                maxItems: A2UI_MAX_COMPONENTS,
+                items: { type: 'object' },
+                description: 'The components of an A2UI updateComponents message: a flat list, one with id "root".',
+            },
+            dataModel: { type: 'object', description: 'The data model the components bind to with {"@path": "/..."}.' },
+        }),
+    },
     'workspace-pins': {
         title: 'Workspace pins',
         description: 'The pinned paths and documents of the workspace.',
@@ -115,7 +132,7 @@ export const WIDGETS = Object.freeze({
 
 /** The catalog as a list, each entry with its `type`. */
 export function listWidgets() {
-    return Object.entries(WIDGETS).map(([type, widget]) => ({ type, ...widget }));
+    return Object.entries(WIDGETS).map(([type, widget]) => ({ type, ...widget, ...(type === 'a2ui' ? { a2ui: a2uiGuide() } : {}) }));
 }
 
 /** The config a new widget of this type starts with: the schema defaults. */
@@ -137,6 +154,7 @@ function valueProblem(value, schema) {
         if (schema.maximum !== undefined && value > schema.maximum) return `must be at most ${schema.maximum}`;
         return null;
     }
+    if (schema.type === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value) ? null : 'must be an object';
     if (typeof value !== schema.type) return `must be a ${schema.type}`;
     if (schema.enum && !schema.enum.includes(value)) return `must be one of: ${schema.enum.join(', ')}`;
     if (schema.maxLength && value.length > schema.maxLength) return `is longer than ${schema.maxLength} characters`;
@@ -162,5 +180,6 @@ export function widgetProblems(type, widgetConfig = {}) {
         const problem = valueProblem(value, properties[key]);
         if (problem) problems.push(`config.${key} ${problem}`);
     }
+    if (type === 'a2ui' && !problems.length) problems.push(...a2uiProblems(widgetConfig));
     return problems;
 }

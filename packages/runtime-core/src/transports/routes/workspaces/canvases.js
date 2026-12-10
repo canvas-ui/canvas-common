@@ -177,7 +177,7 @@ export default async function workspaceCanvasRoutes(fastify) {
     onRequest: [fastify.authenticate, requireWorkspaceRead()],
     config: { mcp: {
       name: 'canvas_widget_list',
-      description: 'List the widget types a canvas can hold, with what each shows, its default size in grid cells and the JSON Schema of its config. Read it before setting widgets with canvas_create, canvas_update or canvas_widget_update.',
+      description: 'List the widget types a canvas can hold, with what each shows, its default size in grid cells and the JSON Schema of its config. Read it before setting widgets with canvas_create, canvas_update or canvas_widget_update. The a2ui type is an interface you compose (tables, text, cards, e-mail and document lists); its entry carries the A2UI catalog and how to write a surface.',
       args: { ...arg.workspace },
     } },
   }, async (request, reply) => {
