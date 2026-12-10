@@ -1,0 +1,273 @@
+'use strict';
+
+import ResponseObject from '../../ResponseObject.js';
+import * as arg from '../../mcp/args.js';
+import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
+import { treeScopeBase } from '../../middleware/tree-scope.js';
+import { listWidgetTypes, uiFromWidgets, widgetsFromUi } from '../../../runtimes/workspace/db/canvas-widgets.js';
+
+/**
+ * Canvases of one workspace. A canvas is a tree layer of type `canvas`: a
+ * saved query (`querySpec`) plus the widgets that present it (`metadata.ui`).
+ * In a context tree one canvas layer can sit under several paths; the paths
+ * are listed with it.
+ *
+ *   GET    /                 -> canvases of the workspace (?tree= one tree)
+ *   GET    /widgets          -> widget types a canvas can hold
+ *   POST   /                 -> create a canvas at a path
+ *   GET    /:canvas          -> one canvas by layer id or name (?tree=)
+ *   PATCH  /:canvas          -> rename, relabel, set query or widgets (?tree=)
+ *
+ * Deleting a canvas is removing its path (DELETE …/trees/:tree/path/*).
+ */
+export default async function workspaceCanvasRoutes(fastify) {
+  const send = (reply, response) => reply.code(response.statusCode).send(response.getResponse());
+  const fail = (reply, error, fallback) => send(reply, new ResponseObject().error(error.message || fallback, null, error.statusCode || 500));
+  const inputError = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
+  const normalizePath = value => `/${String(value || '').replace(/^\/+/, '')}`.replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
+  const inside = (base, path) => !base || path === base || path.startsWith(`${base}/`);
+
+  // Virtual trees a caller may address: all of them, or only the default
+  // context tree for an agent bound to a path. The backends mirror holds no canvases.
+  async function candidateTrees(request, treeNameOrId) {
+    const workspace = request.workspace;
+    const base = treeScopeBase(request);
+    const defaultTree = workspace.getTree();
+    if (treeNameOrId) {
+      let tree;
+      try { tree = workspace.getTree(treeNameOrId); }
+      catch { throw inputError(`Tree not found: ${treeNameOrId}`, 404); }
+      if (base && tree.id !== defaultTree.id) throw inputError('Agent binding permits only the default context tree', 403);
+      return [tree];
+    }
+    if (base) return [defaultTree];
+    const backendsId = (() => { try { return workspace.getBackendsTree()?.id; } catch { return null; } })();
+    const listed = await workspace.listTrees();
+    return listed.filter(entry => entry.id !== backendsId).map(entry => workspace.getTree(entry.id));
+  }
+
+  function canvasesOfTree(request, tree) {
+    const workspace = request.workspace;
+    const base = treeScopeBase(request);
+    const found = new Map();
+    const walk = (node, path) => {
+      if (node.type === 'canvas') {
+        const entry = found.get(node.id) || {
+          id: node.id,
+          name: node.name,
+          label: node.label || node.name,
+          description: node.description || '',
+          color: node.color ?? null,
+          workspaceId: workspace.id,
+          workspaceName: workspace.name,
+          tree: tree.name,
+          treeId: tree.id,
+          treeType: tree.type,
+          paths: [],
+          allPaths: [],
+          locked: node.locked === true,
+          querySpec: node.querySpec || null,
+          metadata: node.metadata || {},
+        };
+        entry.allPaths.push(path);
+        if (inside(base, path)) entry.paths.push(path);
+        found.set(node.id, entry);
+      }
+      for (const child of node.children || []) walk(child, path === '/' ? `/${child.name}` : `${path}/${child.name}`);
+    };
+    walk(tree.buildJsonTree(), '/');
+    return [...found.values()].filter(entry => entry.paths.length > 0);
+  }
+
+  const summary = ({ allPaths, metadata, querySpec, ...canvas }) => {
+    void allPaths; void querySpec;
+    return { ...canvas, widgetCount: widgetsFromUi(metadata.ui).length };
+  };
+  const detail = ({ allPaths, metadata, ...canvas }) => {
+    void allPaths;
+    return { ...canvas, widgets: widgetsFromUi(metadata.ui) };
+  };
+
+  async function findCanvas(request) {
+    const wanted = String(request.params.canvas);
+    const matches = [];
+    for (const tree of await candidateTrees(request, request.query?.tree)) {
+      const canvases = canvasesOfTree(request, tree);
+      const byId = canvases.find(canvas => canvas.id === wanted);
+      if (byId) return { tree, canvas: byId };
+      matches.push(...canvases.filter(canvas => canvas.name === wanted || canvas.label === wanted).map(canvas => ({ tree, canvas })));
+    }
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      throw inputError(`Several canvases are called "${wanted}": pass tree (${[...new Set(matches.map(match => match.tree.name))].join(', ')}) or the canvas id (${matches.map(match => match.canvas.id).join(', ')})`, 409);
+    }
+    throw inputError(`Canvas not found: ${wanted}. canvas_list shows the canvases of a workspace.`, 404);
+  }
+
+  const canvasArgs = {
+    ...arg.workspace,
+    ':canvas': { name: 'canvas', description: 'Canvas name or id, as canvas_list returns it.' },
+    tree: { description: 'Tree name or id. Only needed when two trees hold a canvas of the same name.' },
+  };
+  const widgetsSchema = {
+    type: 'array',
+    maxItems: 64,
+    description: 'The complete widget list of the canvas; widgets left out are removed. Types and their config are listed by canvas_widget_list. The grid is 12 columns wide: w and h are in grid cells, x and y place a widget, and a widget without x and y is laid out left to right below the placed ones. Keep the id of a widget you only reconfigure.',
+    items: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['type'],
+      properties: {
+        id: { type: 'string', maxLength: 64 },
+        type: { type: 'string' },
+        config: { type: 'object' },
+        x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 },
+        w: { type: 'integer', minimum: 1 }, h: { type: 'integer', minimum: 1 },
+      },
+    },
+  };
+  const querySpecSchema = {
+    type: 'object',
+    description: 'Saved query that narrows the documents of the canvas within its path: { features: ["data/schema/task"], filters: [...], query: "text", sort: { sortBy, order } }.',
+  };
+  const presentation = {
+    label: { type: 'string', maxLength: 200, description: 'Display label; the name stays the path segment.' },
+    description: { type: 'string', maxLength: 2000 },
+    color: { anyOf: [{ type: 'string' }, { type: 'null' }], description: 'Hex colour, e.g. #3b82f6.' },
+    querySpec: querySpecSchema,
+    widgets: widgetsSchema,
+  };
+
+  fastify.get('/', {
+    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    schema: { querystring: { type: 'object', properties: { tree: { type: 'string' } } } },
+  }, async (request, reply) => {
+    try {
+      const canvases = [];
+      for (const tree of await candidateTrees(request, request.query.tree)) canvases.push(...canvasesOfTree(request, tree).map(summary));
+      return send(reply, new ResponseObject().found(canvases, 'Canvases retrieved successfully', 200, canvases.length, canvases.length));
+    } catch (error) {
+      return fail(reply, error, 'Failed to list canvases');
+    }
+  });
+
+  fastify.get('/widgets', {
+    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    config: { mcp: {
+      name: 'canvas_widget_list',
+      description: 'List the widget types a canvas can hold, with what each shows, its default size in grid cells and its config fields. Read it before setting widgets with canvas_create or canvas_update.',
+      args: { ...arg.workspace },
+    } },
+  }, async (request, reply) => {
+    const types = listWidgetTypes();
+    return send(reply, new ResponseObject().found(types, 'Widget types retrieved successfully', 200, types.length, types.length));
+  });
+
+  fastify.post('/', {
+    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    config: { mcp: {
+      name: 'canvas_create',
+      description: 'Create a canvas: a named view the user can keep open beside their work. It sits at a tree path like a folder, shows the documents filed under that path (narrowed by querySpec) and presents them with widgets. The last path segment is the canvas name, e.g. /work/todays-todos. Without widgets it starts with a documents table. Show it on a screen with canvas_place.',
+      args: { ...arg.workspace },
+      only: ['path', 'tree', 'label', 'description', 'color', 'querySpec', 'widgets'],
+    } },
+    schema: {
+      body: {
+        type: 'object',
+        required: ['path'],
+        properties: {
+          path: { type: 'string', minLength: 2, description: 'Absolute path of the new canvas, e.g. /work/todays-todos. Parent paths are created when missing.' },
+          tree: { type: 'string', description: 'Tree name or id. Omit for the default context tree.' },
+          ...presentation,
+        },
+      },
+    },
+  }, async (request, reply) => {
+    try {
+      const body = request.body;
+      const [tree] = await candidateTrees(request, body.tree || request.workspace.getTree().id);
+      const path = normalizePath(body.path);
+      const base = treeScopeBase(request);
+      if (path === '/') throw inputError('path must name the canvas, e.g. /work/todays-todos');
+      if (!inside(base, path) || path === base) throw inputError(`Path is outside the agent's bound scope (${base})`, 403);
+      if (tree.getLayerForPath(path)) throw inputError(`Path already exists: ${path}. Use canvas_update to change a canvas.`, 409);
+      const name = path.split('/').pop();
+      const sameName = canvasesOfTree({ workspace: request.workspace }, tree).find(canvas => canvas.name === name);
+      if (tree.type === 'context' && sameName) {
+        throw inputError(`A canvas named "${name}" already exists in this tree at ${sameName.allPaths[0]}; canvases of one context tree share their name. Pick another name.`, 409);
+      }
+      const ui = uiFromWidgets(body.widgets || [{ type: 'documents-table' }]);
+      const result = await tree.insertPath(path, { leafType: 'canvas', querySpec: body.querySpec, metadata: { ui } });
+      if (result?.error) throw inputError(result.error);
+      const layer = tree.getLayerForPath(path);
+      const extra = Object.fromEntries(['label', 'description', 'color'].filter(key => body[key] !== undefined).map(key => [key, body[key]]));
+      if (Object.keys(extra).length) await tree.updateLayer(layer.id, extra);
+      const created = canvasesOfTree(request, tree).find(canvas => canvas.id === layer.id);
+      return send(reply, new ResponseObject().created(detail(created), 'Canvas created'));
+    } catch (error) {
+      return fail(reply, error, 'Failed to create canvas');
+    }
+  });
+
+  fastify.get('/:canvas', {
+    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+    config: { mcp: {
+      name: 'canvas_get',
+      description: 'Get one canvas: its paths, saved query and widgets with their position and config. Read it before canvas_update, which replaces the whole widget list.',
+      args: canvasArgs,
+    } },
+    schema: { querystring: { type: 'object', properties: { tree: { type: 'string' } } } },
+  }, async (request, reply) => {
+    try {
+      const { canvas } = await findCanvas(request);
+      return send(reply, new ResponseObject().found(detail(canvas), 'Canvas retrieved successfully'));
+    } catch (error) {
+      return fail(reply, error, 'Failed to get canvas');
+    }
+  });
+
+  fastify.patch('/:canvas', {
+    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    config: { mcp: {
+      name: 'canvas_update',
+      description: 'Change what a canvas shows: its widgets, saved query, label, description or colour, or rename it. Every screen showing the canvas updates live. Only the fields given change; widgets, when given, is the complete new list.',
+      args: canvasArgs,
+    } },
+    schema: {
+      querystring: { type: 'object', properties: { tree: { type: 'string' } } },
+      body: {
+        type: 'object',
+        minProperties: 1,
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 200, pattern: '^[^/]+$', description: 'New name: the path segment of the canvas.' },
+          ...presentation,
+        },
+      },
+    },
+  }, async (request, reply) => {
+    try {
+      const { tree, canvas } = await findCanvas(request);
+      const base = treeScopeBase(request);
+      if (base && canvas.allPaths.some(path => !inside(base, path) || path === base)) {
+        throw inputError(`This canvas is also used outside the agent's bound scope (${base}); changing it needs a workspace-wide binding`, 403);
+      }
+      const { name, widgets, ...fields } = request.body;
+      const updates = Object.fromEntries(['label', 'description', 'color', 'querySpec'].filter(key => fields[key] !== undefined).map(key => [key, fields[key]]));
+      if (widgets !== undefined) updates.metadata = { ...canvas.metadata, ui: uiFromWidgets(widgets, canvas.metadata.ui) };
+      if (Object.keys(updates).length) await tree.updateLayer(canvas.id, updates);
+      if (name !== undefined && name !== canvas.name) {
+        if (tree.type === 'context') {
+          await tree.renameLayer(canvas.id, name);
+        } else {
+          const from = canvas.allPaths[0];
+          const result = await tree.movePath(from, `${from.split('/').slice(0, -1).join('/')}/${name}`);
+          if (result?.error) throw inputError(result.error);
+        }
+      }
+      const updated = canvasesOfTree(request, tree).find(entry => entry.id === canvas.id);
+      return send(reply, new ResponseObject().success(detail(updated), 'Canvas updated'));
+    } catch (error) {
+      return fail(reply, error, 'Failed to update canvas');
+    }
+  });
+}

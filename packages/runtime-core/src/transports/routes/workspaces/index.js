@@ -244,12 +244,16 @@ export default async function workspaceRoutes(fastify, _options) {
     prefix: '/:id/pins',
     onRequest: [resolveWorkspaceAddress]
   });
+  fastify.register(import('./canvases.js'), {
+    prefix: '/:id/canvases',
+    onRequest: [resolveWorkspaceAddress]
+  });
   fastify.register(import('./timelines.js'), {
     prefix: '/:id/timelines',
     onRequest: [resolveWorkspaceAddress]
   });
   // What a caller needs to pick a workspace; the configuration stays with GET /:id.
-  const SUMMARY_FIELDS = ['id', 'name', 'label', 'description', 'type', 'origin', 'status', 'statusMessage', 'lastStopReason', 'isShared', 'sharedVia', 'ownerEmail'];
+  const SUMMARY_FIELDS = ['id', 'name', 'label', 'description', 'color', 'type', 'origin', 'status', 'statusMessage', 'lastStopReason', 'isShared', 'sharedVia', 'ownerEmail'];
   function workspaceSummary(workspace) {
     const summary = Object.fromEntries(SUMMARY_FIELDS.filter(key => workspace[key] != null && workspace[key] !== '').map(key => [key, workspace[key]]));
     if (workspace.protection && workspace.protection.mode !== 'none') summary.protection = { mode: workspace.protection.mode, secretsUnlocked: workspace.protection.secretsUnlocked };
