@@ -575,9 +575,10 @@ class HookService extends EventEmitter {
      * @param {Object} [options]
      * @param {string} [options.handler='manual'] - run-log handler name
      * @param {string} [options.title] - run-log description
+     * @param {Object} [options.fetchers] - fetcher drivers to replace, by kind: (url, ctx) => entry file path
      * @returns {Promise<Object[]>} one result per action: { action, status, error?, documentId? }
      */
-    async runDocumentActions(docId, actions, { handler = 'manual', title = null } = {}) {
+    async runDocumentActions(docId, actions, { handler = 'manual', title = null, fetchers = null } = {}) {
         const workspace = this.#workspace;
         const document = await workspace.get(docId);
         if (!document) { throw Object.assign(new Error(`Document ${docId} not found`), { statusCode: 404 }); }
@@ -585,6 +586,7 @@ class HookService extends EventEmitter {
         const payload = { document, eventId: randomUUID(), origin: 'user', depth: 0 };
         const context = this.#buildHookContext(workspace, event, payload, 'user', handler);
         context.ruleMatch = null;
+        if (fetchers) context.fetchers = fetchers;
         const t0 = Date.now();
         const trace = createRunTrace(logger);
         const results = await executeRuleActions({ id: handler, description: title, then: actions }, context, trace.logger);

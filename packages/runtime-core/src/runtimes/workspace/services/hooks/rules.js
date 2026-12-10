@@ -1071,7 +1071,9 @@ async function runActions(rule, { workspace, doc, payload, context, scope, logge
             });
             // A handler may return { status: 'skipped', error } to say why it
             // did nothing; anything else is a plain success.
-            const outcome = await handler(withBackendAddresses(action, workspace.dataBackends || {}), { workspace, doc, payload, context, scope, logger, provenance });
+            // context.fetchers replaces fetcher drivers by kind (a page the
+            // browser extension already captured; tests).
+            const outcome = await handler(withBackendAddresses(action, workspace.dataBackends || {}), { workspace, doc, payload, context, scope, logger, provenance, fetchers: context.fetchers || {} });
             if (action.action === 'download' && outcome?.documentId) scope.downloads.push(outcome.documentId);
             // `targets` is where the action put the document: tree paths
             // for link and unlink, the storage URL for store.

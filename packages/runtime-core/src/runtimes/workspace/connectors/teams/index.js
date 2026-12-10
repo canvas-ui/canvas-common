@@ -5,19 +5,17 @@
  * (address = tenant label). `config.teams` lists team ids; their channels are
  * discovered. Messages map to data/schema/message (platform 'teams').
  *
- * Cursor per team/channel: max `lastModifiedDateTime` seen; incremental fetch
- * filters on it (Graph channel messages support $filter on
- * lastModifiedDateTime with $orderby asc). Edits bump the timestamp, come
+ * Cursor per team/channel: max `lastModifiedDateTime` seen. The channel
+ * messages endpoint takes only `$top` and `$expand`, and returns thread roots
+ * newest first by the last activity of the whole reply chain. A sync pages
+ * with `$expand=replies` until a page holds no chain newer than the cursor,
+ * so a new reply to an old root is seen too. Edits bump the timestamp, come
  * back, and upsert via the identity checksum.
  *
- * Threads: the channel-messages endpoint returns ROOTS only. For every root
- * in a page the driver pulls `/messages/{id}/replies` and emits each reply
- * with `parentProvenanceUrl` pointing at the root (Graph's `replyToId` is
- * always the root: Teams threads are one level), so the runtime asserts
- * `replies-to`. Same gap as Slack: a new reply does not bump the root's
- * lastModifiedDateTime, so replies to roots older than the cursor are not
- * seen until the root itself is edited. The `/messages/delta` feed would
- * close that; deferred.
+ * Threads: a chain with new activity emits its root first, then the new
+ * replies with `parentProvenanceUrl` pointing at the root (Graph's
+ * `replyToId` is always the root: Teams threads are one level), so the
+ * runtime asserts `replies-to`.
  *
  * Auth: app-only client-credentials grant (`tenantId`, `clientId`,
  * `clientSecret`) against graph.microsoft.com/.default — requires
@@ -121,45 +119,55 @@ export default class TeamsConnector extends BaseConnector {
     async fetchChanges(container, cursor) {
         const { teamId, channelId } = container;
         const initialDays = Number(this.config.initialSyncDays) || 30;
-        const floor = cursor || new Date(Date.now() - initialDays * 86_400_000).toISOString();
+        const floor = Date.parse(cursor || '') || Date.now() - initialDays * 86_400_000;
 
-        const url = new URL(`${GRAPH}/teams/${encodeURIComponent(teamId)}/channels/${encodeURIComponent(channelId)}/messages`);
-        url.searchParams.set('$top', String(PAGE_SIZE));
-        // Graph supports lastModifiedDateTime filtering on channel messages.
-        url.searchParams.set('$filter', `lastModifiedDateTime gt ${floor}`);
-        url.searchParams.set('$orderby', 'lastModifiedDateTime asc');
-
-        const page = await this.#get(url.toString());
-
-        const documents = [];
+        const chains = [];
         let maxModified = cursor || null;
-        for (const message of page.value || []) {
-            if (message.messageType && message.messageType !== 'message') continue;
-            if (message.deletedDateTime) continue;
-            documents.push(this.#toDocument(container, message));
-            const modified = message.lastModifiedDateTime || message.createdDateTime;
-            if (modified && (!maxModified || modified > maxModified)) maxModified = modified;
-            // Root first, then its replies (see class comment).
-            documents.push(...await this.#fetchReplies(container, message));
-        }
-
-        return { documents, nextCursor: maxModified, done: !page['@odata.nextLink'] };
-    }
-
-    async #fetchReplies(container, root) {
-        const { teamId, channelId } = container;
-        const documents = [];
-        let next = `${GRAPH}/teams/${encodeURIComponent(teamId)}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(root.id)}/replies?$top=${PAGE_SIZE}`;
+        let next = `${GRAPH}/teams/${encodeURIComponent(teamId)}/channels/${encodeURIComponent(channelId)}/messages?$top=${PAGE_SIZE}&$expand=replies`;
         while (next) {
             const page = await this.#get(next);
-            for (const reply of page.value || []) {
-                if (reply.messageType && reply.messageType !== 'message') continue;
-                if (reply.deletedDateTime) continue;
-                documents.push(this.#toDocument(container, { ...reply, replyToId: reply.replyToId || root.id }));
+            let fresh = 0;
+            for (const root of page.value || []) {
+                const replies = await this.#repliesOf(container, root);
+                const changed = [root, ...replies].filter((message) => this.#modifiedAt(message) > floor);
+                if (!changed.length) continue;
+                fresh++;
+                for (const message of changed) {
+                    const modified = message.lastModifiedDateTime || message.createdDateTime;
+                    if (!maxModified || Date.parse(modified) > Date.parse(maxModified)) maxModified = modified;
+                }
+                // Root first, then its new replies (see class comment).
+                const documents = [root, ...changed.filter((message) => message !== root)]
+                    .filter((message) => this.#isUserMessage(message))
+                    .map((message) => this.#toDocument(container, message === root ? root : { ...message, replyToId: message.replyToId || root.id }));
+                chains.push(documents);
             }
+            // Chains come newest activity first: a page without news ends the sync.
+            next = fresh ? page['@odata.nextLink'] || null : null;
+        }
+
+        // Oldest chain first, so a later run of an interrupted ingest repeats the tail.
+        return { documents: chains.reverse().flat(), nextCursor: maxModified, done: true };
+    }
+
+    #modifiedAt(message) {
+        return Date.parse(message.lastModifiedDateTime || message.createdDateTime || '') || 0;
+    }
+
+    #isUserMessage(message) {
+        return (!message.messageType || message.messageType === 'message') && !message.deletedDateTime;
+    }
+
+    // The replies expanded on a root, plus the pages the expansion left out.
+    async #repliesOf(container, root) {
+        const replies = [...(root.replies || [])];
+        let next = root['replies@odata.nextLink'] || null;
+        while (next) {
+            const page = await this.#get(next);
+            replies.push(...(page.value || []));
             next = page['@odata.nextLink'] || null;
         }
-        return documents;
+        return replies;
     }
 
     #toDocument(container, message) {

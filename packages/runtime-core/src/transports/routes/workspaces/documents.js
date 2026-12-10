@@ -12,10 +12,14 @@ import { stripDeviceFeatureTags } from '../../../utils/device-features.js';
 import { parseByteRange } from '../../lib/http-range.js';
 import { resolveContentType } from '../../lib/mime.js';
 import { attachmentDisposition } from '../../lib/content-disposition.js';
+import { sandboxActiveContent } from '../../lib/active-content.js';
 import { zipStream, ZIP_MAX_BYTES } from '../../lib/zip-stream.js';
 import { docEntries, docContentType, resolveDocContent, httpError } from '../../webdav/vfs-shared.js';
 import { docName } from '../../../runtimes/workspace/db/document-names.js';
 import { Readable } from 'node:stream';
+import path from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { normalizeSchemaId } from '../../../runtimes/workspace/db/classifier.js';
 import { PREDICATES, listPredicates } from '@augmentd-labs/canvas-synapsd/src/indexes/edges/predicates.js';
 import Identity from '@augmentd-labs/canvas-synapsd/src/schemas/core/Identity.js';
@@ -1387,7 +1391,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
   // drivers in services/fetchers). The link document stays.
   //
   // Body: { kind?: 'auto'|'file'|'page'|'website'|'video', depth?: 1–5 (website),
-  //         to?: backend address (default workspace:home), folder?: path on it }
+  //         to?: backend address (default the primary data store), folder?: path on it }
   // 200 { documentId, reused } · 422 when the download did not happen.
   const DOWNLOAD_ARGS = ['kind', 'depth', 'to', 'folder'];
   fastify.post('/:docId/download', {
@@ -1414,7 +1418,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         return reply.code(r.statusCode).send(r.getResponse());
       }
       const id = parseDocumentId(request.params.docId, 'Document ID');
-      const { kind = 'auto', depth, to = 'workspace:home', folder = '' } = request.body || {};
+      const { kind = 'auto', depth, to = workspace.primaryStore || 'workspace:data', folder = '' } = request.body || {};
       const action = { action: 'download', kind, to, ...(folder.trim() ? { folder: folder.trim() } : {}), ...(depth ? { depth } : {}) };
       const [result] = await workspace.hooks.runDocumentActions(id, [action], { handler: 'download-link', title: 'Download to workspace' });
       if (result.status === 'error' || result.documentId == null) {
@@ -1427,6 +1431,69 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     } catch (error) {
       fastify.log.error(error);
       const r = ResponseObject.fromError(error, error.message || 'Download failed');
+      return reply.code(r.statusCode).send(r.getResponse());
+    }
+  });
+
+  // Save a page the client already captured (the browser extension's
+  // SingleFile copy, made with the user's own session) for a link document:
+  // the download action above with these bytes as the page, always a fresh
+  // copy. Body: the page as text/html.
+  // Query: { to? (default the primary data store), folder?, finalUrl?, engine? } · 200 { documentId }.
+  const CAPTURE_ARGS = ['to', 'folder', 'finalUrl', 'engine'];
+  const CAPTURE_MAX_BYTES = 256 * 1024 * 1024;
+  fastify.addContentTypeParser('text/html', { parseAs: 'buffer', bodyLimit: CAPTURE_MAX_BYTES }, (_request, body, done) => done(null, body));
+  fastify.post('/:docId/capture', {
+    onRequest: [fastify.authenticateClient],
+    bodyLimit: CAPTURE_MAX_BYTES,
+    schema: {
+      params: { type: 'object', required: ['id', 'docId'], properties: { id: { type: 'string' }, docId: { type: 'string' } } },
+      querystring: {
+        type: 'object',
+        properties: {
+          to: { type: 'string', minLength: 1 },
+          folder: { type: 'string', maxLength: 1024 },
+          finalUrl: { type: 'string', maxLength: 8192 },
+          engine: { type: 'string', maxLength: 128 },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const workspace = await getWorkspaceInstance(request, reply);
+    if (!workspace) return reply;
+    const unknown = Object.keys(request.query || {}).filter(key => !CAPTURE_ARGS.includes(key));
+    if (unknown.length) {
+      const r = new ResponseObject().badRequest(`Unknown argument ${unknown.join(', ')}; allowed arguments: ${CAPTURE_ARGS.join(', ')}`);
+      return reply.code(r.statusCode).send(r.getResponse());
+    }
+    const html = request.body;
+    if (!Buffer.isBuffer(html) || !html.length || !/<html[\s>]/i.test(html.subarray(0, 65536).toString('utf8'))) {
+      const r = new ResponseObject().badRequest('Send the captured page as a text/html body containing an <html> document');
+      return reply.code(r.statusCode).send(r.getResponse());
+    }
+    try {
+      const id = parseDocumentId(request.params.docId, 'Document ID');
+      const { to = workspace.primaryStore || 'workspace:data', folder = '', finalUrl = null, engine = 'browser' } = request.query || {};
+      const page = async (_url, ctx) => {
+        const file = path.join(ctx.workDir, `${path.basename(ctx.fallbackBase)}.html`);
+        await writeFile(file, html, { flag: 'wx', mode: 0o600 });
+        ctx.metadata.capture = {
+          finalUrl, engine, capturedAt: new Date().toISOString(),
+          sha256: createHash('sha256').update(html).digest('hex'),
+        };
+        return file;
+      };
+      const action = { action: 'download', kind: 'page', refresh: true, to, ...(folder.trim() ? { folder: folder.trim() } : {}) };
+      const [result] = await workspace.hooks.runDocumentActions(id, [action], { handler: 'browser-capture', title: 'Save page from the browser', fetchers: { page } });
+      if (result.status === 'error' || result.documentId == null) {
+        const r = new ResponseObject().error(result.error || 'The page was not saved', null, 422);
+        return reply.code(r.statusCode).send(r.getResponse());
+      }
+      const r = new ResponseObject().success({ documentId: result.documentId }, 'Page saved to workspace');
+      return reply.code(r.statusCode).send(r.getResponse());
+    } catch (error) {
+      fastify.log.error(error);
+      const r = ResponseObject.fromError(error, error.message || 'Saving the page failed');
       return reply.code(r.statusCode).send(r.getResponse());
     }
   });
@@ -1756,6 +1823,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       const filename = attachment?.filename || attachment?.name || (!attachment && (doc.metadata?.filename || doc.locations?.find(location => location.url === resolved.url)?.metadata?.filename)) || locationFilename(resolved.url) || `document-${documentId}`;
       const mime = resolveContentType(attachment ? (attachment.contentType || attachment.mimeType) : doc.metadata?.contentType, filename);
       reply.header('Content-Type', mime);
+      sandboxActiveContent(reply, mime);
       if (request.query.download !== undefined) {
         reply.header('Content-Disposition', attachmentDisposition(filename));
       }

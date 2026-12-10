@@ -478,3 +478,11 @@ partial listing must never masquerade as complete). Contract + guard rails:
 - [ ] Add reconnect/resume only together with a bounded grace TTL.
 - [ ] Decide live-session sorting and pagination UX. Stable insertion order is
       currently deliberate.
+
+## api-client: binary responses
+
+- [ ] `CanvasApiClient.request` reads every body as text (`_parseBody`), so
+  document bytes (`/documents/:id/content`, `/file`) come back corrupted for
+  anything but text. The browser extension reads them with its own fetch
+  (`getDocumentBytes` in its api-client). Add a `responseType: 'arrayBuffer'`
+  option and move that caller onto it.

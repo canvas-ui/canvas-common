@@ -16,7 +16,7 @@ importers:
         version: link:packages/protocol
       '@augmentd-labs/canvas-synapsd':
         specifier: github:canvas-ui/canvas-synapsd#main
-        version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/ec630c679c4564222df11581f0b795a5d4bf9800(@types/node@26.6.4)
+        version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/b19ebfdfd1791b7e256271378fafea6a68041c29(@types/node@26.6.4)
       '@augmentd-labs/canvas-web':
         specifier: ^2.30.9
         version: 2.30.9
@@ -167,7 +167,7 @@ importers:
         version: link:../protocol
       '@augmentd-labs/canvas-synapsd':
         specifier: github:canvas-ui/canvas-synapsd#main
-        version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/ec630c679c4564222df11581f0b795a5d4bf9800(@types/node@26.6.4)
+        version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/b19ebfdfd1791b7e256271378fafea6a68041c29(@types/node@26.6.4)
       '@augmentd-labs/canvas-web':
         specifier: ^2.30.9
         version: 2.30.9
@@ -367,8 +367,8 @@ packages:
       zod:
         optional: true
 
-  '@augmentd-labs/canvas-synapsd@https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/ec630c679c4564222df11581f0b795a5d4bf9800':
-    resolution: {tarball: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/ec630c679c4564222df11581f0b795a5d4bf9800}
+  '@augmentd-labs/canvas-synapsd@https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/b19ebfdfd1791b7e256271378fafea6a68041c29':
+    resolution: {tarball: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/b19ebfdfd1791b7e256271378fafea6a68041c29}
     version: 3.31.0
     engines: {node: '>=22.0.0'}
 
@@ -3248,7 +3248,7 @@ snapshots:
     optionalDependencies:
       zod: 3.25.76
 
-  '@augmentd-labs/canvas-synapsd@https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/ec630c679c4564222df11581f0b795a5d4bf9800(@types/node@26.6.4)':
+  '@augmentd-labs/canvas-synapsd@https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/b19ebfdfd1791b7e256271378fafea6a68041c29(@types/node@26.6.4)':
     dependencies:
       '@lancedb/lancedb': 0.40.0(@types/node@26.6.4)(apache-arrow@18.1.0)
       apache-arrow: 18.1.0

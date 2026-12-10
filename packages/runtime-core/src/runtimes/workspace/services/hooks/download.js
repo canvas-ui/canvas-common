@@ -41,7 +41,8 @@ export function documentLinkUrl(doc) {
  * index.html) is indexed as a file document filed exactly where the link is
  * (or at `insert` paths) and tagged with `tags`. A ledger in var/ makes the
  * action idempotent for each source document, rule and destination while
- * the downloaded document still exists. Retained links have includes and
+ * the downloaded document still exists; `refresh: true` downloads again
+ * instead of reusing it (or a saved page with the same URL or title). Retained links have includes and
  * derived-from relations; deleteSource removes the link after delivery.
  *
  * Downloads are awaited (`timeout` seconds, default 600, max 3600) so the run
@@ -209,7 +210,7 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     const finish = async () => {
         if (action.deleteSource === true) await workspace.delete(doc.id, { provenance });
     };
-    if (previous?.complete && (to !== 'workspace:home' || fs.existsSync(path.resolve(homeRoot, previous.file)))
+    if (action.refresh !== true && previous?.complete && (to !== 'workspace:home' || fs.existsSync(path.resolve(homeRoot, previous.file)))
         && await workspace.get(previous.documentId)) {
         await relate(previous.documentId);
         await fileAlongside(previous.documentId);
@@ -219,7 +220,7 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     }
 
     const kind = await resolveKind(url, action.kind, fetchers.probe);
-    if (kind === 'page') {
+    if (kind === 'page' && action.refresh !== true) {
         const existing = await findSavedPage(workspace, url, pageTitle(doc.data?.title));
         if (existing) {
             const { saved, endpoints, reason } = existing;
@@ -248,8 +249,9 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     const fetcher = getFetcher(kind);
     const fetchUrl = fetcher.resolveUrl(url);
     // The file driver re-checks every hop and the resolved address; wget,
-    // yt-dlp and the capture service get this literal check only.
-    assertPublicUrl(fetchUrl, { allowHttp: true });
+    // yt-dlp and the capture service get this literal check only. A replaced
+    // driver (bytes the browser extension captured) fetches nothing.
+    if (!fetchers[kind]) assertPublicUrl(fetchUrl, { allowHttp: true });
     const timeoutMs = Math.min(Math.max(5, Number(action.timeout) || DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S) * 1000;
     const maxBytes = Math.max(1024, Number(action.maxBytes) || DEFAULT_MAX_BYTES);
 
@@ -313,6 +315,26 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     const stat = fs.statSync(entryFinal);
     const checksum = sha256(entryFinal);
     const contentType = mimeForFilename(entryFinal);
+    // The same bytes are already a document: keep it and its locations.
+    // Indexing the staged copy would replace them with this home file.
+    const same = await workspace.getByChecksumString(`sha256/${checksum}`).catch(() => null);
+    const sameEndpoints = same?.id ? await workspace.documentByteEndpoints(same, { readable: true }) : [];
+    if (sameEndpoints.length) {
+        // A site mirror keeps its tree; a single staged file goes.
+        if (fetcher.layout !== 'tree') fs.rmSync(entryFinal, { force: true });
+        await relate(same.id);
+        await fileAlongside(same.id);
+        if (to && !sameEndpoints.some(e => e.backend === to)) {
+            const keepsPaths = workspace.backendKeepsPaths(to);
+            await workspace.transferDocumentBytes(same, {
+                to, mode: 'copy', key: keepsPaths ? relFile : undefined, onConflict: action.onConflict || 'rename', from: sameEndpoints[0],
+            });
+        }
+        writeLedger(ledgerFile, { [ledgerKey]: { file: relFile, documentId: same.id, complete: true, at: new Date().toISOString() } });
+        await finish();
+        logger.debug(`rule download: ${url} has the same content as doc ${same.id}, filing and relations reconciled`);
+        return { status: 'skipped', reason: 'same content already saved', documentId: same.id };
+    }
     // Register the physical file synchronously; the home watcher may not have
     // seen it yet, and transfers require an indexed backend/key source.
     const source = fs.createReadStream(entryFinal);
