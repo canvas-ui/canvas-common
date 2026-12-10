@@ -85,8 +85,21 @@ export default async function workspaceCanvasRoutes(fastify) {
   };
   const detail = ({ allPaths, metadata, ...canvas }) => {
     void allPaths;
-    return { ...canvas, widgets: widgetsFromUi(metadata.ui) };
+    return { ...canvas, widgets: widgetsFromUi(metadata.ui), playback: metadata.playback || {} };
   };
+
+  // Resume positions of the media a canvas plays, kept beside metadata.ui as
+  // { [documentId]: { position, duration, updatedAt } } in seconds.
+  const PLAYBACK_ENTRIES = 50;
+  const PLAYBACK_EDGE_SECONDS = 10;
+  function playbackWith(previous, documentId, { position, duration }) {
+    const playback = { ...(previous || {}) };
+    const finished = duration > 0 && position >= duration - PLAYBACK_EDGE_SECONDS;
+    if (position < PLAYBACK_EDGE_SECONDS || finished) delete playback[documentId];
+    else playback[documentId] = { position: Math.round(position), duration: duration > 0 ? Math.round(duration) : null, updatedAt: new Date().toISOString() };
+    const kept = Object.entries(playback).sort(([, a], [, b]) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, PLAYBACK_ENTRIES);
+    return Object.fromEntries(kept);
+  }
 
   async function findCanvas(request) {
     const wanted = String(request.params.canvas);
@@ -213,7 +226,7 @@ export default async function workspaceCanvasRoutes(fastify) {
     onRequest: [fastify.authenticate, requireWorkspaceRead()],
     config: { mcp: {
       name: 'canvas_get',
-      description: 'Get one canvas: its paths, saved query and widgets with their position and config. Read it before canvas_update, which replaces the whole widget list.',
+      description: 'Get one canvas: its paths, saved query, widgets with their position and config, and playback (where the user stopped in each audio or video file played on it, in seconds). Read it before canvas_update, which replaces the whole widget list.',
       args: canvasArgs,
     } },
     schema: { querystring: { type: 'object', properties: { tree: { type: 'string' } } } },
@@ -268,6 +281,36 @@ export default async function workspaceCanvasRoutes(fastify) {
       return send(reply, new ResponseObject().success(detail(updated), 'Canvas updated'));
     } catch (error) {
       return fail(reply, error, 'Failed to update canvas');
+    }
+  });
+
+  fastify.put('/:canvas/playback/:documentId', {
+    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+    schema: {
+      params: { type: 'object', required: ['canvas', 'documentId'], properties: { id: { type: 'string' }, canvas: { type: 'string' }, documentId: { type: 'integer', minimum: 1 } } },
+      querystring: { type: 'object', properties: { tree: { type: 'string' } } },
+      body: {
+        type: 'object',
+        required: ['position'],
+        additionalProperties: false,
+        properties: {
+          position: { type: 'number', minimum: 0, description: 'Seconds played. Near the start or the end forgets the position.' },
+          duration: { type: 'number', minimum: 0, description: 'Length of the media in seconds, when known.' },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    try {
+      const { tree, canvas } = await findCanvas(request);
+      const base = treeScopeBase(request);
+      if (base && canvas.allPaths.some(path => !inside(base, path) || path === base)) {
+        throw inputError(`This canvas is also used outside the agent's bound scope (${base}); changing it needs a workspace-wide binding`, 403);
+      }
+      const playback = playbackWith(canvas.metadata.playback, request.params.documentId, { position: request.body.position, duration: request.body.duration || 0 });
+      await tree.updateLayer(canvas.id, { metadata: { ...canvas.metadata, playback } });
+      return send(reply, new ResponseObject().success(playback, 'Playback position saved'));
+    } catch (error) {
+      return fail(reply, error, 'Failed to save playback position');
     }
   });
 }

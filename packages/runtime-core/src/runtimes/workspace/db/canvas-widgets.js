@@ -46,6 +46,20 @@ export const WIDGET_CATALOG = Object.freeze({
         size: { w: 3, h: 2 },
         config: { format: '24 | 12, default 24' },
     },
+    emails: {
+        description: 'E-mails as a list (sender, subject, date, preview); a click opens the message. Shows the newest e-mails filed under the canvas, or exactly the ones in documentIds.',
+        size: { w: 5, h: 6 },
+        config: { limit: 'number, default 20', documentIds: 'document ids to show instead, any e-mail of the workspace, in this order' },
+    },
+    'media-player': {
+        description: 'Plays audio and video files and YouTube links (link documents). The playlist is the playable documents filed under the canvas, or exactly the ones in documentIds.',
+        size: { w: 5, h: 5 },
+        config: {
+            documentIds: 'document ids to play instead, any file or link of the workspace, in this order',
+            documentId: 'the playlist entry to start with, default the first',
+            autoplay: 'boolean, default false; a browser may still wait for the user to press play',
+        },
+    },
     'workspace-pins': {
         description: 'The pinned paths and documents of the workspace.',
         size: { w: 4, h: 6 },
