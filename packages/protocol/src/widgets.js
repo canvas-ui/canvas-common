@@ -95,7 +95,7 @@ export const WIDGETS = Object.freeze({
     },
     'media-player': {
         title: 'Media player',
-        description: 'Plays audio and video files and YouTube links (link documents), and resumes files where the user stopped. The playlist is the playable documents filed under the canvas, or exactly the ones in documentIds.',
+        description: 'Plays audio and video files and YouTube videos saved as links or browser tabs, and resumes files where the user stopped. The playlist is the playable documents filed under the canvas, or exactly the ones in documentIds.',
         size: { w: 5, h: 5, minW: 3, minH: 2 },
         mobileHeight: 0.5,
         config: config({
