@@ -4,34 +4,45 @@ import ResponseObject from '../../ResponseObject.js';
 import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
 
 /**
- * Workspace Pins Routes — per-workspace pinned tree paths ("task containers").
+ * Workspace Pins Routes — per-workspace pinned tree paths ("task containers")
+ * and pinned documents.
  *
- * Stored in workspace.json `pins: [{ id, tree, path, layerId, label, createdAt }]`,
- * ordered. Renderer-agnostic: the webui M2 Pins tab, the desktop overlay and
- * agents all read the same list. Every mutation emits `pins.changed` on the
- * workspace channel.
+ * Stored in workspace.json `pins`, ordered: path pins
+ * `{ id, tree, path, layerId, label, createdAt }` and document pins
+ * `{ id, document, label, createdAt }`. Renderer-agnostic: the webui M2 Pins
+ * tab, the desktop overlay and agents all read the same list. Every mutation
+ * emits `pins.changed` on the workspace channel.
  *
- *   GET    /                 -> resolved pins (layer label/color/icon, resolvable flag)
+ *   GET    /                 -> resolved pins (layer label/color/icon or
+ *                               document title/schema, resolvable flag)
  *   POST   /   { path, tree?, label? }  -> pin a path (idempotent)
- *   DELETE /   { path, tree? }          -> unpin by address
+ *   POST   /   { document, label? }     -> pin a document (idempotent)
+ *   DELETE /   { path, tree? } | { document } -> unpin by address
  *   DELETE /:pinId                      -> unpin by id
  *   PATCH  /order { order: [pinId] }    -> reorder
  */
 export default async function workspacePinsRoutes(fastify) {
   const send = (reply, response) => reply.code(response.statusCode).send(response.getResponse());
 
-  const listResolved = (workspace) => {
+  const listResolved = async (workspace) => {
     // A stopped workspace still lists its pins (unresolved) — the tab should
     // never go blank just because the workspace is idle.
-    try { return workspace.listPins(); }
-    catch { return workspace.pins.map((pin) => ({ ...pin, name: pin.path.split('/').pop(), resolvable: null })); }
+    try { return await workspace.listPins(); }
+    catch { return workspace.listUnresolvedPins(); }
+  };
+  const isPinInputError = (error) => /not found|cannot be pinned|needs exactly one|must be a numeric|Unpin needs/i.test(error?.message || '');
+  // Exactly one of path / document; the model names both when that is wrong.
+  const pinAddress = {
+    path: { type: 'string', minLength: 1, description: 'Tree path to pin, e.g. /work/project' },
+    tree: { type: 'string', description: 'Tree of the path (default: context)' },
+    document: { type: ['integer', 'string'], description: 'Document id to pin instead of a path' },
   };
 
   fastify.get('/', {
     onRequest: [fastify.authenticate, requireWorkspaceRead()],
   }, async (request, reply) => {
     try {
-      const pins = listResolved(request.workspace);
+      const pins = await listResolved(request.workspace);
       return send(reply, new ResponseObject().found(pins, 'Workspace pins retrieved successfully', 200, pins.length, pins.length));
     } catch (error) {
       request.log.error(error);
@@ -44,26 +55,23 @@ export default async function workspacePinsRoutes(fastify) {
     schema: {
       body: {
         type: 'object',
-        required: ['path'],
-        properties: {
-          path: { type: 'string', minLength: 1 },
-          tree: { type: 'string' },
-          label: { type: 'string' },
-        },
+        additionalProperties: false,
+        properties: { ...pinAddress, label: { type: 'string' } },
       },
     },
   }, async (request, reply) => {
     try {
       const workspace = request.workspace;
       if (!workspace.isActive) workspace.assertActive();
-      const { pin, created } = workspace.addPin(request.body);
-      const resolved = listResolved(workspace).find((p) => p.id === pin.id) || pin;
+      const { pin, created } = await workspace.addPin(request.body);
+      const resolved = (await listResolved(workspace)).find((p) => p.id === pin.id) || pin;
+      const what = pin.document != null ? 'Document' : 'Path';
       const response = created
-        ? new ResponseObject().created(resolved, 'Path pinned')
-        : new ResponseObject().found(resolved, 'Path already pinned');
+        ? new ResponseObject().created(resolved, `${what} pinned`)
+        : new ResponseObject().found(resolved, `${what} already pinned`);
       return send(reply, response);
     } catch (error) {
-      if (/not found|cannot be pinned/i.test(error.message || '')) {
+      if (isPinInputError(error)) {
         return send(reply, new ResponseObject().badRequest(error.message));
       }
       request.log.error(error);
@@ -76,20 +84,23 @@ export default async function workspacePinsRoutes(fastify) {
     schema: {
       body: {
         type: 'object',
-        required: ['path'],
-        properties: {
-          path: { type: 'string', minLength: 1 },
-          tree: { type: 'string' },
-        },
+        additionalProperties: false,
+        properties: pinAddress,
       },
     },
   }, async (request, reply) => {
     try {
-      const { path, tree } = request.body;
-      const removed = request.workspace.removePin(path, tree || 'context');
-      if (!removed) return send(reply, new ResponseObject().notFound(`No pin for ${tree || 'context'}:${path}`));
-      return send(reply, new ResponseObject().deleted({ path, tree: tree || 'context' }, 'Path unpinned'));
+      const { path, tree, document } = request.body;
+      if ((path == null) === (document == null)) {
+        return send(reply, new ResponseObject().badRequest('Unpin needs exactly one of "path" (with optional "tree") or "document"'));
+      }
+      const address = document != null ? { document } : { path, tree: tree || 'context' };
+      const removed = request.workspace.removePin(address);
+      const label = document != null ? `document ${document}` : `${address.tree}:${path}`;
+      if (!removed) return send(reply, new ResponseObject().notFound(`No pin for ${label}`));
+      return send(reply, new ResponseObject().deleted(address, 'Unpinned'));
     } catch (error) {
+      if (isPinInputError(error)) return send(reply, new ResponseObject().badRequest(error.message));
       request.log.error(error);
       return send(reply, new ResponseObject().serverError(error.message || 'Failed to unpin path'));
     }
@@ -124,7 +135,7 @@ export default async function workspacePinsRoutes(fastify) {
   }, async (request, reply) => {
     try {
       request.workspace.reorderPins(request.body.order);
-      const pins = listResolved(request.workspace);
+      const pins = await listResolved(request.workspace);
       return send(reply, new ResponseObject().updated(pins, 'Pins reordered', 200, pins.length));
     } catch (error) {
       request.log.error(error);

@@ -557,6 +557,7 @@ class Workspace extends EventEmitter {
     removePin(...args) { return this.#runtime.operations.run('pins.removePin', () => this.#runtime.pins.removePin(...args)); }
     reorderPins(...args) { return this.#runtime.operations.run('pins.reorderPins', () => this.#runtime.pins.reorderPins(...args)); }
     listPins(...args) { return this.#runtime.operations.run('pins.listPins', () => this.#runtime.pins.listPins(...args)); }
+    listUnresolvedPins() { return this.#runtime.pins.listUnresolved(); }
     put(...args) { return this.#runtime.operations.run('docs.put', () => this.#runtime.docs.put(...args)); }
     link(...args) { return this.#runtime.operations.run('docs.link', () => this.#runtime.docs.link(...args)); }
     static THREAD_CASCADE_LIMIT = WorkspaceDocuments.THREAD_CASCADE_LIMIT;
