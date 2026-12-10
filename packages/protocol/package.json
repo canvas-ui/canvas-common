@@ -1,6 +1,6 @@
 {
   "name": "@augmentd-labs/canvas-protocol",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Canvas wire contract: response envelope, error codes, REST route builders, websocket event names, canvas widget catalog",
   "license": "AGPL-3.0-or-later",
   "type": "module",
