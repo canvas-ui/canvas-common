@@ -26,18 +26,27 @@ export function requireBackfillRule(hooks, ruleId) {
 
 // Discover the same subtree a rule's segment-bounded path matcher accepts.
 // Directory membership is node-exact unless recursive is explicitly requested.
-export async function discoverBackfillDocuments(workspace, { paths = [], recursive = true, schemas = [], limit = 100, offset = 0 } = {}) {
-    const selectors = paths.length ? paths.map((raw) => {
+export async function discoverBackfillDocuments(workspace, { paths = [], path, ids: candidates, filters, recursive = true, schemas = [], limit = 100, offset = 0 } = {}) {
+    const selectorFor = (raw, includeChildren) => {
         const { tree, path } = parseRulePath(raw);
-        return tree === 'context' ? { context: path || '/' } : { directory: { tree, path: path || '/', recursive } };
-    }) : [{}];
+        return tree === 'context' ? { context: path || '/' } : { directory: { tree, path: path || '/', recursive: includeChildren } };
+    };
+    const scope = { ...(filters && { filters }), ...(candidates && { ids: candidates }) };
+    // A request path narrows the union of rule paths, even across trees.
+    if (path && paths.length) {
+        const batch = await workspace.list({ ...selectorFor(path, true), ...scope, applyCanvasQuerySpec: false, idsOnly: true, limit: 0 });
+        if (batch?.error) throw new Error(String(batch.error));
+        scope.ids = Array.isArray(batch) ? batch : batch?.data;
+        if (!scope.ids?.length) return { docs: [], total: 0, nextOffset: null };
+    }
+    const selectors = paths.length ? paths.map(raw => selectorFor(raw, recursive)) : [path ? selectorFor(path, true) : {}];
     const featureSets = schemas.length ? schemas.map((key) => [key]) : [null];
     const single = selectors.length * featureSets.length === 1;
     const seen = new Set();
     for (const selector of selectors) {
         for (const features of featureSets) {
             const batch = await workspace.list({
-                ...selector, ...(features ? { features } : {}),
+                ...scope, ...selector, ...(features ? { features } : {}),
                 applyCanvasQuerySpec: false, order: 'asc',
                 // For a union, count unique IDs before paging. Only hydrate
                 // the selected page, not every document in every source path.
@@ -70,7 +79,7 @@ export async function discoverBackfillDocuments(workspace, { paths = [], recursi
 
 // One page of documents through a rule or JS hook. `onResult` sees each
 // document as it finishes; `shouldStop` ends the page early between documents.
-export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'document.inserted', schema, limit = 100, offset = 0, dryRun = false }, { onResult, shouldStop } = {}) {
+export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'document.inserted', schema, path, ids, filters, limit = 100, offset = 0, dryRun = false }, { onResult, shouldStop } = {}) {
     if ((ruleId ? 1 : 0) + (hookFile ? 1 : 0) !== 1) throw new BackfillRequestError(400, 'Pass exactly one of ruleId or hookFile');
     const hooks = workspace.hooks;
     const rule = ruleId ? requireBackfillRule(hooks, ruleId) : null;
@@ -103,7 +112,7 @@ export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'd
     const rulePaths = sourcePaths ? (Array.isArray(sourcePaths) ? sourcePaths : [sourcePaths]) : [];
     let page;
     try {
-        page = await discoverBackfillDocuments(workspace, { paths: rulePaths, recursive: rule?.when?.pathExact === undefined, schemas, limit, offset });
+        page = await discoverBackfillDocuments(workspace, { path, ids, filters, paths: rulePaths, recursive: rule?.when?.pathExact === undefined, schemas, limit, offset });
     } catch (error) {
         throw new Error(`Document discovery failed (workspace active?): ${error.message}`);
     }

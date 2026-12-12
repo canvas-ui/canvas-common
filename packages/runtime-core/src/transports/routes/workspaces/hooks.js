@@ -609,6 +609,9 @@ export default async function workspaceHooksRoutes(fastify) {
           hookFile: { type: 'string' },
           event: { type: 'string', default: 'document.inserted' },
           schema: { type: 'string' },
+          filters: { type: 'array', minItems: 1, items: { type: 'string', pattern: '\\S' } },
+          ids: { type: 'array', minItems: 1, items: { type: 'integer', minimum: 1, maximum: 4294967295 } },
+          path: { type: 'string', pattern: '^([A-Za-z][\\w-]*:)?/' },
           // Batch size. 100 keeps an accidental click cheap; the webui exposes
           // the knob (Batch size) for deliberate bulk runs over a big index.
           limit: { type: 'integer', minimum: 1, maximum: BACKFILL_MAX_LIMIT, default: 100 },

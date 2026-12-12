@@ -448,7 +448,7 @@ export function expandKeyTemplate(template, { doc, sourceKey, date = documentDat
 // document sits exactly at the prefix) the targets are used as written.
 function resolveTargetPaths(action, scope) {
     if (action.path !== undefined) { throw new Error(`${action.action} takes "paths" (a list of folders), not "path"`); }
-    const raw = asArray(action.paths || []).filter(Boolean).map((p) => interpolate(String(p), scope));
+    const raw = asArray(action.paths || []).filter(Boolean).map((p) => interpolate(expandKeyTemplate(p, { doc: scope.doc }), scope));
     if (action.recursive !== true) { return raw; }
     const rels = [...new Set((scope.match?.all || []).map((m) => m.rel).filter((rel) => typeof rel === 'string'))];
     if (!rels.length) { return raw; }
