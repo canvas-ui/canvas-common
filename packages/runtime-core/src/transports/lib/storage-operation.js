@@ -14,8 +14,15 @@ export async function storageOperationView(workspace, operation) {
         const document = await workspace.getByChecksumString(contentId.replace(':', '/')).catch(() => null);
         return document?.id ?? null;
     };
-    const conflict = error?.conflict;
-    const targets = plan.replicas.filter(r => !conflict || (r.backend === conflict.backend && r.key === conflict.key));
+    let conflict;
+    if (state === 'blocked' && error?.code === 'TARGET_CONFLICT') {
+        try {
+            conflict = await workspace.storageOperations.inspectConflict(id);
+        } catch {
+            conflict = { blockedBy: 'UNVERIFIED_TARGET' };
+        }
+    }
+    const targets = plan.replicas.filter(r => !conflict?.backend || (r.backend === conflict.backend && r.key === conflict.key));
     const policies = [...new Set(targets.flatMap(r => (r.bindings || []).map(b => b.policy)).filter(Boolean))];
     return {
         operationId: id, state, phase, policies, reason: error?.code,
@@ -23,7 +30,9 @@ export async function storageOperationView(workspace, operation) {
         contentId: plan.contentId,
         ...(conflict && {
             conflict: { ...conflict, documentId: await docId(conflict.contentId) },
-            recovery: 'After approval, use storage_operation_keep_both with operationId and the conflict backend, key and contentId. The existing file moves to a free sibling key and the incoming file takes its place. Check state and setAside before doing anything else.',
+            recovery: conflict.blockedBy
+                ? 'Keep-both is unavailable. Check the current destination, other owners and policy before taking action.'
+                : 'After approval, use storage_operation_keep_both with operationId and the conflict backend, key and contentId. The existing file moves to a free sibling key and the incoming file takes its place. Check state and setAside before doing anything else.',
         }),
         ...(setAside?.length && { setAside }),
     };

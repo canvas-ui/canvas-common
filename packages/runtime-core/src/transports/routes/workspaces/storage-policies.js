@@ -40,7 +40,7 @@ export default async function storagePoliciesRoutes(fastify) {
     fastify.get('/operations/:operationId', {
         onRequest: [fastify.authenticate, requireWorkspaceRead()],
         config: { mcp: { name: 'storage_operation_get', args: operationArgs } },
-        schema: { description: 'Inspect one storage operation, its policies, incoming document and conflicting occupant. Use after OPERATION_PENDING. For a blocked operation without conflict details, review the policy and source before authorizing a single POST /workspaces/:id/storage-policies/operations/:operationId/retry. This can complete the placement. Inspect the result again. Never retry all operations.' },
+        schema: { description: 'Inspect one storage operation, its policies, incoming document and conflicting occupant. Use after OPERATION_PENDING. Only offer storage_operation_keep_both for a verified conflict with contentId and no blockedBy. Inspection never retries or moves files.' },
     }, async (request, reply) => {
         const operation = request.workspace.storageOperations?.get(request.params.operationId);
         if (!operation) return reply.code(404).send({ code: 'NOT_FOUND', error: 'Storage operation not found' });

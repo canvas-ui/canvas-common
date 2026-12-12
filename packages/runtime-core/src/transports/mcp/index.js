@@ -44,6 +44,8 @@ Storage: backend_list shows where a workspace keeps and syncs its data (folders,
 
 History: transaction_list shows what came into a workspace and what was changed, filed or deleted, by whom and where.
 
+If a connector lacks a tool or shows stale arguments, use api_route_list with its tool name as filter and schemas:true to read the live tool definitions and REST contracts. Use api_request for the corresponding REST call. For a backfill preview always send dryRun:true explicitly via REST.
+
 Automation: hook_list and hook_get show the rules and hook scripts, hook_run_list and hook_run_get what they did, hook_explain why a rule did or did not act on a document. They answer an agent token only as far as the workspace allows (GET …/hooks/settings shows yourAccess); actions waiting for approval are confirmed by the user, never by an agent.
 
 Everything else (adding or changing backends, shares, rules, tokens, sync) is reachable with api_route_list and api_request.`;
@@ -51,7 +53,7 @@ Everything else (adding or changing backends, shares, rules, tokens, sync) is re
 const apiTools = [
     {
         name: 'api_route_list',
-        description: 'List the REST routes of this server, for use with api_request. The named tools cover everyday work with workspaces, documents, trees and messages; come here only when none fits (administration, storage backends, hooks and rules, sync, tokens, timelines and more). A row with tools is already served by those tools. Pass filter to narrow by a word in the path, and schemas to see query and body fields.',
+        description: 'List the REST routes of this server, for use with api_request. The named tools cover everyday work with workspaces, documents, trees and messages; come here only when none fits (administration, storage backends, hooks and rules, sync, tokens, timelines and more). A row with tools is already served by those tools. Pass filter to narrow by a word in the path, and schemas to see current tool definitions and REST query and body fields, including tools missing from a cached client.',
         inputSchema: { type: 'object', additionalProperties: false, properties: {
             filter: { type: 'string', description: 'Case-insensitive text matched against the method, path and description, e.g. "pins" or "DELETE /workspaces".' },
             schemas: { type: 'boolean', description: 'Include each route\'s query and body JSON Schema. Use with a filter; the unfiltered catalog is large.' },
@@ -122,7 +124,8 @@ export function installMcp(app) {
                 const row = { method: entry.method, path, ...(entry.tools.length ? { tools: entry.tools } : {}), ...(entry.description ? { description: entry.description } : {}) };
                 if (!schemas) return row;
                 const bundled = toolSchemas(entry.schema, entry.getSchema);
-                return { ...row, ...(entry.schema?.querystring ? { query: bundled.query } : {}), ...(entry.schema?.body ? { body: bundled.body } : {}), ...(Object.keys(bundled.$defs).length ? { $defs: bundled.$defs } : {}) };
+                return { ...row, ...(entry.tools.length ? { toolDefinitions: entry.tools.map(name => tools.get(name).tool) } : {}),
+                    ...(entry.schema?.querystring ? { query: bundled.query } : {}), ...(entry.schema?.body ? { body: bundled.body } : {}), ...(Object.keys(bundled.$defs).length ? { $defs: bundled.$defs } : {}) };
             });
     }
 
@@ -214,6 +217,7 @@ export function installMcp(app) {
             return reply.code(error.statusCode || 500).send(rpcError(request.body?.id, parseError ? -32700 : -32603, parseError ? 'Parse error' : 'MCP request failed'));
         });
         instance.addHook('onRequest', async (request, reply) => {
+            reply.header('Cache-Control', 'private, no-store');
             // Headless clients omit Origin. Browser callers must be same-origin.
             if (request.headers.origin && request.headers.origin !== `${request.protocol}://${request.headers.host}`) {
                 return reply.code(403).send({ message: 'Invalid MCP origin' });

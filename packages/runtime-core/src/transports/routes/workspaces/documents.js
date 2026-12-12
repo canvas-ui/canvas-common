@@ -669,23 +669,37 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     }
   });
 
-  // A selector object in `paths` names its tree. Its type comes from that tree
-  // unless the caller gave one, so a named directory tree is not read as a
-  // context tree. Returns an error message for a tree that does not exist.
-  function typePathSelectors(workspace, spec) {
-    const paths = spec?.paths;
-    const entries = Array.isArray(paths) ? paths : paths ? [...(paths.in || []), ...(paths.not || [])] : [];
-    for (const entry of entries) {
-      if (!entry || typeof entry !== 'object' || entry.type || !entry.tree) continue;
-      let tree = null;
-      try {
-        tree = workspace.getTree(entry.tree);
-      } catch (error) {
-        if (!/not found/i.test(error?.message || '')) throw error;
+  // Convert named tree tokens to native selectors before parsing. Keep
+  // negated tokens in the exclusion bucket, including inside compound lines.
+  function resolvePathSelectors(workspace, spec) {
+    if (!spec.paths) return null;
+    const paths = Array.isArray(spec.paths) ? { in: spec.paths } : spec.paths;
+    const resolved = { in: [], not: [] };
+    for (const bucket of ['in', 'not']) {
+      for (let entry of paths[bucket] || []) {
+        let destination = bucket;
+        if (typeof entry === 'string') {
+          const match = /^([!+-]?)\s*([^/:]+):(\/.*)$/.exec(entry.trim());
+          if (match && !['ctx', 'dir'].includes(match[2])) {
+            if (match[1] === '!' || match[1] === '-') destination = 'not';
+            entry = { tree: match[2], path: match[3] };
+          }
+        }
+        if (entry?.tree) {
+          let tree;
+          try {
+            tree = workspace.getTree(entry.tree);
+          } catch (error) {
+            if (!/not found/i.test(error?.message || '')) throw error;
+          }
+          if (!tree) return `Unknown tree "${entry.tree}" in paths. Use tree_list, then pass a selector such as {"tree":"backends","path":"/imap","recursive":true}.`;
+          if (entry.type && entry.type !== tree.type) return `Tree "${entry.tree}" requires type "${tree.type}".`;
+          entry = { ...entry, tree: tree.id, type: tree.type };
+        }
+        resolved[destination].push(entry);
       }
-      if (!tree) return `Unknown tree "${entry.tree}" in paths. List the trees with tree_list (GET /workspaces/:id/trees).`;
-      entry.type = tree.type;
     }
+    spec.paths = resolved;
     return null;
   }
 
@@ -701,7 +715,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         ...arg.workspace,
         limit: { description: 'Summary page size 1–100, default 25. With idsOnly, 0 returns all IDs.' },
         rel: { description: 'Relation anchor(s), e.g. {"p":"includes","of":[1001,1002]} for attachments of two emails. Use dir:"in" for parents.' },
-        paths: { description: 'Union paths like ["ctx:/Work","dir:/Inbox"] or use {in:["ctx:/Work"],not:["ctx:/Done"]}. Other filter groups intersect.' },
+        paths: { description: 'Union paths like ["ctx:/Work","dir:/Inbox","backends:/imap/account/inbox"] or use {"in":["ctx:/Work"],"not":["ctx:/Done"]}. Named directories match exactly. For descendants use [{"tree":"backends","path":"/imap","recursive":true}]. Other filter groups intersect.' },
       },
     } },
     validatorCompiler: ({ schema }) => queryValidator.compile(schema),
@@ -715,14 +729,14 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       const workspace = await getWorkspaceInstance(request, reply);
       if (!workspace) return reply;
       const { lines: rawLines, op, ...rawSpec } = request.body;
+      const unknownTree = [rawSpec, ...(rawLines || [])].map(part => resolvePathSelectors(workspace, part)).find(Boolean);
+      if (unknownTree) return reply.code(400).send(new ResponseObject().badRequest(unknownTree).getResponse());
       try {
         parseSpec(rawSpec);
         for (const line of rawLines || []) parseSpec(line);
       } catch (error) {
         return reply.code(400).send(new ResponseObject().badRequest(error.message).getResponse());
       }
-      const unknownTree = [rawSpec, ...(rawLines || [])].map(part => typePathSelectors(workspace, part)).find(Boolean);
-      if (unknownTree) return reply.code(400).send(new ResponseObject().badRequest(unknownTree).getResponse());
       const spec = await applyInlineRelations(workspace, rawSpec);
       const lines = rawLines ? await Promise.all(rawLines.map((line) => applyInlineRelations(workspace, line))) : rawLines;
       const binding = request.resourceToken;
