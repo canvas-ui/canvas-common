@@ -54,7 +54,7 @@ export default class WorkspaceTrashOperations {
         const owner = this.#ws.storageOperations?.owner(`workspace-document:${document.id}`);
         const endpoints = await this.#ws.documentByteEndpoints({ ...document, locations: remainingLocations });
         const targets = endpoints.filter(e => e.backend !== source.backend && (policy.targets === 'all' || policy.targets.includes(e.backend)))
-            .filter(e => ['file', 'cacache'].includes(this.#ws.dataBackends[e.backend]?.driver))
+            .filter(e => ['file', 'cas'].includes(this.#ws.dataBackends[e.backend]?.driver))
             .filter(e => e.backend === 'workspace:data' || owner?.replicas.some(r => r.managed && address(r) === address(e)))
             .map(e => ({ backend: e.backend, key: e.key, backendIdentity: backendIdentity(this.#ws.dataBackends[e.backend]), state: 'pending' }));
         const propagate = !suppressPolicy && !sourceStillPresent && policy.propagation !== 'never';

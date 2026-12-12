@@ -989,6 +989,16 @@ export default class StoragePolicyService {
         // Explicit API/FUSE renames and confidently paired filesystem renames
         // carry a source identity in Stored's durable change feed.
         if (!['rename', 'delete', 'put'].includes(observed.op)) return;
+        // Maintenance took a damaged blob out of the content store: every
+        // document that kept it there is planned again and gets the copy back
+        // from another location.
+        if (observed.op === 'delete' && observed.origin === 'maintenance:damaged') {
+            for (const owner of this.#stored.replicas.ownersAt(observed.backend, observed.key, DOC_PREFIX)) {
+                this.#dirtyDocs.add(ownerDoc(owner.owner));
+                this.#audited.delete(owner.owner);
+            }
+            return;
+        }
         const change = observed.op === 'delete' ? await this.#movedUnseen(observed) || observed : observed;
         for (const owner of this.#stored.replicas.ownersAt(change.backend, change.from || change.key, DOC_PREFIX)) for (const replica of owner.replicas) {
             if (!replica.mirror || replica.backend !== change.backend || replica.key !== (change.from || change.key)) continue;

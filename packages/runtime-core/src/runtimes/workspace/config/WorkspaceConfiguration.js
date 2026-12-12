@@ -103,13 +103,13 @@ export default class WorkspaceConfiguration {
     #storedConfig() {
         const defaults = workspaceStoredDefault(this.#workspace.layout);
         const configured = (this.#runtime.state.configStore.get('services') || {}).stored || {};
-        return {
-            ...defaults,
-            ...configured,
-            // #mergeConfigMap is one level deep — materialize the nested
-            // backends map explicitly against the storage defaults.
-            backends: WorkspaceConfiguration.#mergeConfigMap(defaults.backends, configured.backends || {}),
-        };
+        // #mergeConfigMap is one level deep — materialize the nested
+        // backends map explicitly against the storage defaults.
+        const backends = WorkspaceConfiguration.#mergeConfigMap(defaults.backends, configured.backends || {});
+        // The built-in backends are part of the workspace layout: which driver
+        // serves them is decided here, whatever workspace.json records.
+        for (const [name, builtIn] of Object.entries(defaults.backends || {})) backends[name].driver = builtIn.driver;
+        return { ...defaults, ...configured, backends };
     }
 
     // Storage backends only (services.stored.backends) — the cache is NOT a

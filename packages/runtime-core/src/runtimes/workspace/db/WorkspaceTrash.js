@@ -398,7 +398,7 @@ export default class WorkspaceTrash {
                         backend,
                         key: entry.key,
                         from: [`${backend}/${slash > 0 ? entry.key.slice(0, slash) : ''}`.replace(/\/$/, '')],
-                        reason: 'removed',
+                        reason: entry.reason === 'damaged' ? 'damaged' : 'removed',
                         deletedAt: entry.deletedAt || null,
                         expiresAt: expiryOf(entry.deletedAt),
                         size: entry.size ?? null,

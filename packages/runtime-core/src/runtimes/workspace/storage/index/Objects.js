@@ -38,14 +38,16 @@ export default class Objects {
     }
 
     // A live, path-addressed local backend or a typed error the route can map.
-    objectsBackend(backendName, { write = false } = {}) {
+    // `trash` also admits the content store, which keeps a trash but has no
+    // objects a caller may name.
+    objectsBackend(backendName, { write = false, trash = false } = {}) {
         if (!this.#runtime.state.stored) throw objectsError('Stored index is not running', 'INDEX_NOT_RUNNING', 503);
         if (typeof this.#runtime.state.stored.writeObject !== 'function') {
             throw objectsError('The installed canvas-stored has no keyed-object support (needs >= 1.5.0)', 'STORED_TOO_OLD', 501);
         }
         const config = this.#runtime.state.dataBackends[backendName];
         if (!config || config.supported === false) throw objectsError(`Unknown backend: ${backendName}`, 'BACKEND_NOT_FOUND', 404);
-        if (!['file', 'gdrive', 's3'].includes(config.driver)) throw objectsError(`Backend "${backendName}" does not expose keyed objects`, 'UNSUPPORTED_BACKEND', 400);
+        if (!['file', 'gdrive', 's3', ...(trash ? ['cas'] : [])].includes(config.driver)) throw objectsError(`Backend "${backendName}" does not expose keyed objects`, 'UNSUPPORTED_BACKEND', 400);
         const backend = this.#runtime.state.stored.getBackend(backendName);
         if (!backend) throw objectsError(`Backend "${backendName}" is not enabled`, 'BACKEND_DISABLED', 409);
         if (write && config.readOnly === true) throw objectsError(`Backend "${backendName}" is read-only`, 'BACKEND_READ_ONLY', 403);
@@ -229,13 +231,13 @@ export default class Objects {
     get retention() { return this.#runtime.state.stored?.retention ?? null; }
 
     async listTrash(backendName, options = {}) {
-        this.objectsBackend(backendName);
+        this.objectsBackend(backendName, { trash: true });
         if (typeof this.#runtime.state.stored.listTrash !== 'function') throw objectsError('Upgrade canvas-stored for backend Trash', 'NOT_IMPLEMENTED', 501);
         return this.#runtime.state.stored.listTrash(backendName, options);
     }
 
     async restoreTrash(backendName, ids, options = {}) {
-        const { backend, root } = this.objectsBackend(backendName, { write: true });
+        const { backend, root } = this.objectsBackend(backendName, { write: true, trash: true });
         if (typeof this.#runtime.state.stored.restoreTrash !== 'function') throw objectsError('Upgrade canvas-stored for backend Trash', 'NOT_IMPLEMENTED', 501);
         if (!Array.isArray(ids)) throw objectsError('ids must be a list of trash entry ids', 'INVALID_ARGUMENT', 400);
         const results = [];
@@ -262,7 +264,7 @@ export default class Objects {
     }
 
     async discardTrash(backendName, ids) {
-        this.objectsBackend(backendName, { write: true });
+        this.objectsBackend(backendName, { write: true, trash: true });
         if (typeof this.#runtime.state.stored.discardTrash !== 'function') throw objectsError('Upgrade canvas-stored for permanent Trash deletion', 'NOT_IMPLEMENTED', 501);
         if (!Array.isArray(ids)) throw objectsError('ids must be a list of trash entry ids', 'INVALID_ARGUMENT', 400);
         const results = [];

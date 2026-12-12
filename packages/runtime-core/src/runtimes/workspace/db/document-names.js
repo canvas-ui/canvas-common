@@ -133,7 +133,7 @@ function slugify(value) {
  * Basename of a location URL, for schemes where the path IS a name.
  *
  * A `stored://` key is only sometimes a name: file-backed keys are the real
- * workspace path (`stored://workspace:home/photos/OM_R2.png`), while cacache
+ * workspace path (`stored://workspace:home/photos/OM_R2.png`), while content-store
  * and auto-generated keys are content hashes (`ab/cd/<hex>`). So a stored key
  * has to look like a filename — a plain extension, and not bare hex — before
  * it may speak for the document; everything else stays anonymous rather than

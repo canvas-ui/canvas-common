@@ -108,7 +108,7 @@ export default class WorkspaceBackends {
      */
     // ─────────────────────────────────────────────────────────────────────────
     // Unified backend/connector facade — one surface over every "thing mounted
-    // under /<driver>/<address> in the backends tree": storage backends (file/cacache/s3,
+    // under /<driver>/<address> in the backends tree": storage backends (file/cas/s3,
     // via WorkspaceStoredIndex) and message connectors (imap accounts, via
     // WorkspaceMailIndex). The /:id/backends routes mirror the tree; driver
     // dispatch + capabilities live here so the URL never carries an internal id.
@@ -130,7 +130,7 @@ export default class WorkspaceBackends {
             sync: (Boolean(config.resync) || features.blobs === true) && supported,
             test: ['gdrive', 's3'].includes(driver) && supported,
             // Can report how much space it takes (GET …/usage).
-            usage: ['file', 'cacache', 's3'].includes(driver) && supported,
+            usage: ['file', 'cas', 's3'].includes(driver) && supported,
             containers: false,
             mutableContainers: features.mutableContainers === true && config.readOnly !== true && supported,
             upload: features.upload === true && config.enabled !== false && config.readOnly !== true && supported,
@@ -186,7 +186,7 @@ export default class WorkspaceBackends {
                 // Authoring device snapshot for device-scoped mounts.
                 device: status.device || null,
                 removalPolicy: normalizeRemovalPolicy(status.removalPolicy),
-                propagatedRemovalSupported: ['file', 'cacache'].includes(driver),
+                propagatedRemovalSupported: ['file', 'cas'].includes(driver),
                 readOnly: status.readOnly === true,
                 managed: status.managed === true,
                 supported: status.supported !== false,
@@ -698,7 +698,7 @@ export default class WorkspaceBackends {
         }
         const applyPrimary = () => { if (primary !== undefined) this.#workspace.setPrimaryStore(primary); };
         if ('keepCopy' in patch && (address !== WorkspaceStoredIndex.DATA_BLOB_BACKEND || typeof patch.keepCopy !== 'boolean')) {
-            throw new Error('keepCopy is a boolean setting of cacache/workspace:data');
+            throw new Error('keepCopy is a boolean setting of workspace:data');
         }
         if (driver !== 's3' && !Object.keys(patch).length) { applyPrimary(); return this.#workspace.getBackend(driver, address); }
         if (driver === 'share') {

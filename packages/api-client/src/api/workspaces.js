@@ -50,7 +50,7 @@ export function makeWorkspacesApi(c) {
         },
         // Unified backend/connector API (/:id/backends). Storage drivers:
         // 'file' (local folder; 'fs' is accepted as an alias server-side),
-        // 'cacache', 's3'; message connectors: 'imap'.
+        // 'cas' (the workspace's content store), 's3'; message connectors: 'imap'.
         backends: {
             list: (id, driver = null) => c.get(ws.backends(id, driver)),
             get: (id, driver, address) => c.get(ws.backend(id, driver, address)),

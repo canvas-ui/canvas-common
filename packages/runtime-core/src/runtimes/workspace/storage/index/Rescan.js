@@ -93,9 +93,6 @@ export default class Rescan {
                     return { backend: backendName, ok: false, offline: true, reason: liveness.reason };
                 }
                 this.#patchResyncState(backendName, { offline: false }, { quiet: true });
-                // Copies that waited for this backend are written now, not
-                // when their retry delay runs out.
-                this.#runtime.state.stored.replicas?.retryBackend?.(backendName);
                 // First successful verify: snapshot the filesystem identity into
                 // the mount config so later resyncs can tell "unmounted" from
                 // "emptied".
@@ -187,6 +184,10 @@ export default class Rescan {
                 return { backend: backendName, ok: false, complete: false, count: files.length, failed, orphaned: 0 };
             }
             const orphaned = await this.#runtime.projection.purgeOrphanedPaths(backendName, files, scanErrors);
+            // Copies that waited for this backend are written now, not when
+            // their retry delay runs out. They run after the scan, so they find
+            // what changed on the backend while it was away already indexed.
+            this.#runtime.state.stored.replicas?.retryBackend?.(backendName);
             // Global stale-local-path cleanup: drop locations whose backend was
             // renamed/removed. Gated to
             // the home resync so the all-file-docs scan runs once, not per backend.

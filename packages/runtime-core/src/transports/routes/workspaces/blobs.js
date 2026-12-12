@@ -12,7 +12,7 @@ import { env } from '../../../env.js';
 
 export default async function blobRoutes(fastify) {
   // Scoped to this plugin: hand the RAW request stream to the handler (no
-  // buffering) so large blobs stream straight through stored → cacache/temp file
+  // buffering) so large blobs stream straight through stored → content store/temp file
   // without ever materializing in memory. Mirrors the webdav upload parser.
   // application/json on sibling routes is unaffected.
   fastify.addContentTypeParser(
@@ -56,7 +56,7 @@ export default async function blobRoutes(fastify) {
     }
 
     try {
-      // stored streams a Readable to a temp file + cacache (hash-on-the-fly);
+      // stored streams a Readable to a temp file (hash-on-the-fly);
       // a Buffer is hashed in memory. Either way persistBlob returns the location.
       const result = await workspace.persistBlob(body);
       const r = new ResponseObject().created(result, 'Blob stored');

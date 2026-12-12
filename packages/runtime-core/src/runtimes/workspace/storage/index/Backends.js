@@ -84,7 +84,7 @@ export default class Backends {
      * On-demand size of a backend, cached on the backend status so list/status
      * reads show the last measured value. Only runs when explicitly requested.
      *
-     * A local backend (file, cacache) is walked with get-folder-size (cross-
+     * A local backend (file, cas) is walked with get-folder-size (cross-
      * platform, hardlink/inode-aware: stored's commit() hardlinks, so a naive
      * walk double-counts; `loose` skips unreadable entries).
      *

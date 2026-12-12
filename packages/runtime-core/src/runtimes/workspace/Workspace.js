@@ -107,6 +107,12 @@ class Workspace extends EventEmitter {
         this.#runtime.cacheMaintenance = new WorkspaceCacheMaintenance(
             () => this.#runtime.state.storedIndex?.stored,
             action => this.#runtime.operations.run('cache.maintenance', action),
+            {
+                referencedKeys: backend => this.#runtime.state.storedIndex.locationKeys(backend),
+                holding: (backend, key) => this.#runtime.state.storedIndex.documentAt(backend, key),
+                // Damage is never a deletion: no removal policy acts on it.
+                lost: (document, url) => this.#runtime.state.storedIndex.reconcileRemovedLocations(document, [url], { status: 'not-found', suppressPolicy: true }),
+            },
         );
         this.#runtime.dbMaintenance = new WorkspaceDbMaintenance(
             () => (this.isActive ? this.db : null),

@@ -10,8 +10,8 @@ export default class Thumbnails {
 
 
     /**
-     * On-demand thumbnail for an image, PDF or video document, cached in Stored's internal
-     * cacache store ({WORKSPACE_ROOT}/cache — services.stored.cache)
+     * On-demand thumbnail for an image, PDF or video document, cached in Stored's
+     * working cache ({WORKSPACE_ROOT}/cache — services.stored.cache)
      * keyed `thumb:<checksum>:<size>` — derived artifacts never touch the main
      * index and the cache is purgeable at any time (purgeThumbnails on
      * delete/destroy, clearThumbnailCache for a full wipe).
@@ -132,7 +132,7 @@ export default class Thumbnails {
      * Drop cached thumbnails (all sizes) for the given documents or primary
      * checksum strings. Called from the delete/destroy paths so derived
      * artifacts never outlive their source blobs — otherwise a stale entry
-     * lingers in the stored cache forever. Best-effort: cacache.rm.entry on a
+     * lingers in the stored cache forever. Best-effort: removing a
      * missing key is a no-op.
      */
     async purgeThumbnails(docsOrChecksums = []) {

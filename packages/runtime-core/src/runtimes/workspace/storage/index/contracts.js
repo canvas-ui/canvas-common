@@ -4,9 +4,9 @@ export const HOME_STORED_BACKEND = 'workspace:home';
 
 export const DATA_BLOB_BACKEND = 'workspace:data';
 
-export const STORED_DRIVERS = new Set(['file', 'cacache', 'gdrive', 's3', 'share']);
+export const STORED_DRIVERS = new Set(['file', 'cas', 'gdrive', 's3', 'share']);
 
-export const LOCAL_DRIVERS = new Set(['file', 'cacache']);
+export const LOCAL_DRIVERS = new Set(['file', 'cas']);
 
 export const CONTAINER_DRIVERS = new Set(['file', 'gdrive']);
 

@@ -370,6 +370,8 @@ export class WorkspaceStoredIndex {
     getEffectiveExclusions(...args) { return this.#runtime.backends.getEffectiveExclusions(...args); }
     deleteStoredUrl(...args) { return this.#runtime.backends.deleteStoredUrl(...args); }
     reconcileRemovedLocations(...args) { return this.#runtime.projection.reconcileRemovedLocations(...args); }
+    locationKeys(...args) { return this.#runtime.projection.locationKeys(...args); }
+    documentAt(...args) { return this.#runtime.projection.documentAt(...args); }
     gcOrphanedDocuments(...args) { return this.#runtime.projection.gcOrphanedDocuments(...args); }
     resolve(...args) { return this.#runtime.content.resolve(...args); }
     static THUMBNAIL_SIZES = [128, 256, 512, 1024, 2048];

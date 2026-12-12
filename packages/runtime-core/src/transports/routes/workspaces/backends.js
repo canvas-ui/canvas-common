@@ -9,7 +9,7 @@ import { describeConnectorDrivers } from '../../../runtimes/workspace/connectors
 
 // Unified backend/connector API — mirrors the backends tree's
 // /<driver>/<address> nodes. One surface over storage backends
-// (file/cacache/s3) and message connectors (imap accounts). Driver dispatch +
+// (file/cas/s3) and message connectors (imap accounts). Driver dispatch +
 // capabilities live on the Workspace facade (see Workspace.listBackends /
 // syncBackend / …). Retires the data-backends vs services/mail split and the
 // resync-node band-aid.

@@ -26,7 +26,7 @@ export default async function workspaceLifecycleRoutes(fastify, _options) {
         type: 'object', additionalProperties: false, required: ['store', 'action'],
         properties: {
           store: { type: 'string', enum: ['workspace:cache', 'workspace:data'] },
-          action: { type: 'string', enum: ['collect', 'verify', 'compact'] },
+          action: { type: 'string', enum: ['collect', 'verify', 'cleanup'] },
           confirm: { type: 'boolean' },
         },
       },

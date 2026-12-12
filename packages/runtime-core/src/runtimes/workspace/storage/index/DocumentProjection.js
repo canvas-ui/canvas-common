@@ -5,6 +5,7 @@ import { parseLocationUrl } from '@augmentd-labs/canvas-synapsd/src/utils/path-h
 import { mimeFromLocations } from '../../db/classifier.js';
 import { pickGeo } from '../../db/geo.js';
 import { BACKENDS_TREE_NAME } from '../../../../utils/backend-documents.js';
+import { blobHash } from 'canvas-stored';
 import { CHECKSUM_PRIORITY, ORPHANED_FEATURE, objectsError } from './contracts.js';
 
 // Documents per database transaction when location changes are applied in bulk.
@@ -274,6 +275,35 @@ export default class DocumentProjection {
      */
     async backendDocumentIds(backendName, root, { exclusive }) {
         return (await this.#documentsOnBackend(backendName, root)).filter((row) => row.elsewhere !== exclusive).map((row) => row.doc.id);
+    }
+
+    /**
+     * Keys on a content store that some document has an available location
+     * at, read from the backend's bitmap.
+     */
+    async locationKeys(backendName) {
+        const db = this.#runtime.state.getDb();
+        const prefix = `stored://${backendName}/`;
+        const ids = (await db.getBitmap(`data/backend/stored/${backendName}`, { includeData: true }))?.ids || [];
+        const keys = new Set();
+        for (let at = 0; at < ids.length; at += 500) {
+            const page = await db.getDocumentsByIdArray(ids.slice(at, at + 500));
+            for (const doc of Array.isArray(page) ? page : page?.data ?? []) {
+                for (const location of doc?.locations || []) if (location.url?.startsWith(prefix)) keys.add(location.url.slice(prefix.length));
+            }
+        }
+        return keys;
+    }
+
+    /**
+     * The document that has a location, available or not, at this key of a
+     * content store. The key carries the checksum the document is found by.
+     */
+    async documentAt(backendName, key) {
+        const sha256 = blobHash(key);
+        if (!sha256) return null;
+        const doc = await this.#runtime.state.getDb().getByChecksumString(`sha256/${sha256}`).catch(() => null);
+        return doc?.locations?.some(location => location.url === `stored://${backendName}/${key}`) ? doc : null;
     }
 
     /**

@@ -79,7 +79,7 @@ export function normalizePolicy(input, workspace) {
             if (refusal) throw badRequest(`Policy "${id}" target ${index + 1}: ${refusal}`);
             return { backend };
         }
-        if (config.driver === 'cacache') throw badRequest(`Policy "${id}" target ${index + 1}: "${backend}" is not this workspace's content store; name "${contentStore}"`);
+        if (config.driver === 'cas') throw badRequest(`Policy "${id}" target ${index + 1}: "${backend}" is not this workspace's content store; name "${contentStore}"`);
         if (!workspace.backendKeepsPaths(backend)) throw badRequest(`Policy "${id}" target ${index + 1}: backend "${backend}" does not keep folder paths`);
         const folder = cleanFolder(t.folder);
         if (folder.split('/').some((seg) => seg === '.' || seg === '..')) throw badRequest(`Policy "${id}" target ${index + 1}: invalid folder "${t.folder}"`);
@@ -165,8 +165,8 @@ export async function writePolicies(workspace, list, expectedRevision) {
 /** The local content-addressed store every upload lands in first. */
 export function blobBackendName(workspace) {
     const backends = workspace?.dataBackends || {};
-    if (backends['workspace:data']?.driver === 'cacache') return 'workspace:data';
-    return Object.keys(backends).find((name) => backends[name]?.driver === 'cacache') || null;
+    if (backends['workspace:data']?.driver === 'cas') return 'workspace:data';
+    return Object.keys(backends).find((name) => backends[name]?.driver === 'cas') || null;
 }
 
 // Why the content store cannot be a policy target right now, or null. While

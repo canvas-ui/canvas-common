@@ -14,7 +14,7 @@ export default class WorkspaceObjects {
      * releases the source solely after the destination write is durable, so a
      * failed transfer degrades to a copy and never to data loss.
      *
-     * @param {string} driver Source driver ('file', 'cacache', …)
+     * @param {string} driver Source driver ('file', 'cas', …)
      * @param {string} address Source backend address
      * @param {object} options
      * @param {string} options.key Object key on the source backend

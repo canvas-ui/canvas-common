@@ -8,7 +8,7 @@ export const workspace = { ':id': { name: 'workspace', description: 'Workspace n
 
 /** One backend of a workspace, as backend_list names it. */
 export const backend = {
-    ':driver': { description: 'The backend\'s driver from backend_list, e.g. file, cacache, s3, gdrive, share, imap.' },
+    ':driver': { description: 'The backend\'s driver from backend_list, e.g. file, cas, s3, gdrive, share, imap.' },
     ':address': { description: 'The backend\'s address from backend_list.' },
 };
 

@@ -139,16 +139,16 @@ const WORKSPACE_STORAGE_BACKENDS = {
         // to reference-drop) even when the driver itself supports delete.
         readOnly: false,
     },
-    // Local content-addressable blob store (cacache). The default managed data
+    // Local content store (one plain file per blob). The default managed data
     // target for users without an external object store: dump blobs, care only
-    // about the synapsd virtual tree. Bytes are checksum-keyed + deduped +
-    // integrity-checked; locations written as stored://workspace:data/<key>.
+    // about the synapsd virtual tree. Bytes are checksum-keyed and deduped;
+    // locations written as stored://workspace:data/<key>.
     // Structural (always-on): the blob target every connector persists into.
     // No readOnly knob — the store is managed and never exported/edited directly.
     'workspace:data': {
         enabled: true,
         supported: true,
-        driver: 'cacache',
+        driver: 'cas',
         root: '{WORKSPACE_ROOT}/data',
         managed: true,
         watch: false,

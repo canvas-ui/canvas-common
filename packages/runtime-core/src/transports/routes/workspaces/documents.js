@@ -1980,7 +1980,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       // Content-addressed ETag. The URL is keyed by doc id and ids are GC'd and
       // REUSED, so a plain max-age would let a browser serve the previous
       // document's thumbnail for a recycled id. no-cache forces revalidation —
-      // a match is a cheap 304 (one LMDB doc read, no sharp/cacache touch).
+      // a match is a cheap 304 (one LMDB doc read, no sharp/cache touch).
       const checksum = Array.isArray(doc.checksumArray) ? doc.checksumArray[0] : null;
       const etag = checksum ? `"${checksum}:${request.query.size}"` : null;
       reply.header('Cache-Control', 'private, no-cache');
