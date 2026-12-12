@@ -35,6 +35,24 @@ function previousKey(endpoints, to, key, onConflict) {
         .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))[0] || key;
 }
 
+function filenameFilter(filename) {
+    if (filename === undefined) return () => true;
+    if (typeof filename === 'string') return name => name.toLowerCase().includes(filename.toLowerCase());
+    if (!filename || typeof filename !== 'object' || Array.isArray(filename) || !Object.keys(filename).length
+        || Object.keys(filename).some(key => !['include', 'exclude'].includes(key))) {
+        throw new Error('Use filename as a substring or { include, exclude } regular expressions');
+    }
+    const compile = key => {
+        const pattern = filename[key];
+        if (pattern === undefined) return null;
+        if (typeof pattern !== 'string' || !pattern.trim()) throw new Error(`filename.${key} must be a non-empty regular expression`);
+        try { return new RegExp(pattern, 'i'); }
+        catch { throw new Error(`Invalid filename.${key} regular expression`); }
+    };
+    const include = compile('include'), exclude = compile('exclude');
+    return name => (!include || include.test(name)) && !exclude?.test(name);
+}
+
 /** Copy matching email attachments through Stored, retaining the original mail
  * and its blobs. Per-message names/dates come from the Email, not the shared
  * content-addressed File (the same PDF can occur under several names/dates).
@@ -44,13 +62,13 @@ export function matchingAttachments(doc, action) {
     if (!patterns.length || patterns.some(pattern => !/^(\*|[a-z0-9!#$&^_.+-]+\/(\*|[a-z0-9!#$&^_.+-]+)|\*\/\*)$/.test(pattern))) {
         throw new Error('Choose an attachment MIME type, such as application/pdf or image/*');
     }
-    if (action.filename !== undefined && typeof action.filename !== 'string') throw new Error('Attachment filename filter must be text');
+    const matchesName = filenameFilter(action.filename);
     return (doc.data?.attachments || []).filter(attachment => attachment &&
         !isEmailSignature(attachment) &&
         (action.includeInline === true || attachment.isInline !== true) &&
         patterns.some(pattern => pattern === '*' || pattern === '*/*' || (pattern.endsWith('/*')
             ? attachmentType(attachment).startsWith(pattern.slice(0, -1)) : attachmentType(attachment) === pattern)) &&
-        (!action.filename || String(attachment.filename || '').toLowerCase().includes(action.filename.toLowerCase())));
+        matchesName(String(attachment.filename || '')));
 }
 
 export async function extractAttachments(action, { workspace, doc, scope, logger, provenance, helpers }) {

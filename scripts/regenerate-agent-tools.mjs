@@ -4,7 +4,8 @@ const source = new URL('../../canvas-server/src/runtimes/agent/', import.meta.ur
 const target = new URL('../runtimes/agent/src/core/agent/', import.meta.url);
 const check = process.argv.includes('--check');
 let changed = false;
-for (const [from, to] of [['tools/index.js', 'tools/index.js'], ['tools/client.js', 'tools/client.js'], ['tools/render.js', 'tools/render.js'], ['tools/trees.js', 'tools/trees.js'], ['tools/connections.js', 'tools/connections.js'], ['config/files.js', 'files.js'],
+const tools = fs.readdirSync(new URL('tools/', source)).filter(name => name.endsWith('.js')).map(name => 'tools/' + name);
+for (const [from, to] of [...tools.map(file => [file, file]), ['config/files.js', 'files.js'],
     ['Agent.js', 'Agent.js'], ['../../hub/agents/index.js', 'index.js'],
     ['../../hub/agents/runtime-env.js', 'runtime-env.js'], ['../../hub/agents/AgentTokens.js', 'lib/AgentTokens.js'],
     ['../../hub/agents/validation.js', 'validation.js'], ['config/models.js', 'config/models.js'], ['config/generation.js', 'config/generation.js'],

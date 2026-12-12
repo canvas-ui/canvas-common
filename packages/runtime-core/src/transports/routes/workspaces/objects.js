@@ -1,5 +1,6 @@
 'use strict';
 
+import { requireStorageScope, storageOperationView } from '../../lib/storage-operation.js';
 import ResponseObject from '../../ResponseObject.js';
 import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
 import { parseByteRange } from '../../lib/http-range.js';
@@ -105,7 +106,14 @@ function sendFailure(reply, result) {
 
 // Thrown errors: the stored index attaches { code, statusCode } to the ones
 // it means (unknown backend, internal/excluded key, read-only, …).
-function sendError(request, reply, error) {
+async function sendError(request, reply, error) {
+    if (error.code === 'OPERATION_PENDING') {
+        const { operationId, backend, key } = error;
+        const op = request.workspace.storageOperations?.get(operationId);
+        const details = op ? await storageOperationView(request.workspace, op) : { operationId, state: error.state };
+        return send(reply, new ResponseObject().error('Key reserved. Inspect storage_operation_get before retrying.',
+            { backend, key, ...details }, 409), error.code);
+    }
     const statusCode = Number(error?.statusCode) || 500;
     if (statusCode >= 500) request.log.error(error);
     return send(reply, new ResponseObject().error(error?.message || 'Internal error', null, statusCode), error?.code || undefined);
@@ -317,6 +325,7 @@ async function readRoutes(fastify, { directoryRenameWaitMs = DIRECTORY_RENAME_WA
     fastify.post('/:driver/:address/objects/rename', {
         onRequest: [fastify.authenticate, requireWorkspaceWrite()],
         schema: {
+            description: 'Move a keyed file within one backend. Use driver and address from the same backend_list row, URL-encode each path parameter and pass backend-relative keys, e.g. {"from":"in/bill.pdf","to":"paid/bill.pdf"}. This moves the stored bytes. document_link and document_unlink change virtual filing. After success, check document_location_list and document_path_list for the returned docId. Only for a requested virtual move, verify the new membership before removing an old one that remains. On OPERATION_PENDING stop and inspect storage_operation_get before retrying.',
             body: {
                 type: 'object',
                 required: ['from', 'to'],
@@ -462,6 +471,12 @@ async function byteRoutes(fastify) {
 }
 
 export default async function workspaceObjectRoutes(fastify, options) {
+    fastify.addHook('preHandler', requireStorageScope);
+    fastify.addHook('preHandler', async (request, reply) => {
+        if ([request.headers['x-canvas-origin'], request.body?.origin].some(value => shortString(value)?.startsWith('replica:'))) {
+            return reply.code(400).send({ message: 'The replica: origin is reserved for internal storage operations' });
+        }
+    });
     fastify.register(readRoutes, { directoryRenameWaitMs: options?.directoryRenameWaitMs });
     fastify.register(byteRoutes);
 }

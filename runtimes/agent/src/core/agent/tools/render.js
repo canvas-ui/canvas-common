@@ -146,7 +146,7 @@ function htmlToText(html) {
         .replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, entity) => {
             if (entity[0] === '#') {
                 const code = entity[1].toLowerCase() === 'x' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
-                return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+                return Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
             }
             return HTML_ENTITIES[entity.toLowerCase()] ?? match;
         })
@@ -203,11 +203,6 @@ function fileName(doc) {
 
 const PREVIEW_CHARS = 200;
 
-function preview(text) {
-    const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
-    return flat.length > PREVIEW_CHARS ? `${flat.slice(0, PREVIEW_CHARS)}…` : flat;
-}
-
 /**
  * The listing form of a document: what a search result needs to decide
  * whether to read the whole thing. Keys with nothing to say are omitted.
@@ -219,13 +214,23 @@ export function summarizeDocument(doc) {
     const schema = String(doc.schema || '');
     const data = doc.data || {};
     const summary = { id: doc.id, schema };
+    const bounded = (value, limit) => {
+        if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+        const text = String(value).replace(/\s+/g, ' ').trim();
+        if (text.length <= limit) return text || undefined;
+        summary.truncated = true;
+        return text.slice(0, limit) + '…';
+    };
     let title; let from; let date; let body;
     if (schema === SCHEMA_ALIASES.email) {
         title = data.subject;
         from = formatAddress(data.from);
         date = data.date;
         body = data.bodyPreview || data.body || (data.bodyHtml ? htmlToText(data.bodyHtml) : '');
-        if (data.attachments?.length) summary.attachments = data.attachments.map((attachment) => attachment.filename).filter(Boolean);
+        if (Array.isArray(data.attachments) && data.attachments.length) {
+            summary.attachments = data.attachments.slice(0, 5).map(a => bounded(a?.filename, 100)).filter(Boolean);
+            if (data.attachments.length > 5) summary.truncated = true;
+        }
     } else if (schema === SCHEMA_ALIASES.message) {
         from = data.sender ? formatAddress({ name: data.sender.displayName || data.sender.name || data.sender.username, address: data.sender.email }) || data.sender.id : '';
         date = data.timestamp || data.date;
@@ -247,12 +252,16 @@ export function summarizeDocument(doc) {
         title = data.title || data.name || fileName(doc);
         body = data.content || data.description || data.text;
     }
-    if (title) summary.title = String(title);
-    if (from) summary.from = from;
-    summary.date = date || doc.createdAt || undefined;
-    if (!summary.date) delete summary.date;
-    const snippet = preview(body);
-    if (snippet) summary.preview = snippet;
+    const fields = {
+        title, from, date: date || data.dueDate || doc.createdAt, preview: body,
+        status: data.status, source: data.platform || data.account || doc.metadata?.source,
+        url: data.uri || data.url,
+    };
+    for (const [key, value] of Object.entries(fields)) {
+        const text = bounded(value, PREVIEW_CHARS);
+        if (text) summary[key] = text;
+    }
+    if (typeof data.completed === 'boolean') summary.completed = data.completed;
     return summary;
 }
 

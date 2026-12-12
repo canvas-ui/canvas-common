@@ -39,10 +39,10 @@ export function buildTool(route, declaration, getSchema, { alias = false } = {})
     const source = {};
     const declared = new Set();
     const add = (ref, key, from, schema, isRequired) => {
-        const { name = key, description: text, type } = spec(ref);
+        const { name = key, description: text, type, schema: contract } = spec(ref);
         if (name === '*') fail('the wildcard path parameter needs an argument name in args');
         if (source[name]) fail(`argument "${name}" is declared by both ${source[name].from} and ${from}; rename one in args`);
-        properties[name] = { ...schema, ...(type ? { type } : {}), ...(text ? { description: text } : {}) };
+        properties[name] = { ...(contract || schema), ...(type ? { type } : {}), ...(text ? { description: text } : {}) };
         source[name] = { from, key };
         declared.add(ref);
         if (isRequired) required.push(name);
@@ -92,6 +92,9 @@ export function buildTool(route, declaration, getSchema, { alias = false } = {})
         pathArgs: Object.entries(source).filter(([, entry]) => entry.from === 'path').map(([name]) => name),
         sendsBody: Boolean(route.schema?.body) && BODY_METHODS.has(route.method),
         wholeBody,
+        prepare: declaration.prepare,
+        fixedBody: declaration.fixedBody,
+        summarize: declaration.summarize,
         fixed,
         tool: { name: declaration.name, description, inputSchema },
     };
@@ -104,10 +107,17 @@ export function buildTool(route, declaration, getSchema, { alias = false } = {})
  * `{ error }` for arguments the tool does not take.
  */
 export function toolRequest(tool, args) {
-    const unknown = Object.keys(args).filter(name => !tool.source[name]);
+    const unknown = Object.keys(args).filter(name => !Object.hasOwn(tool.source, name));
+    if (unknown.includes('spec') && tool.tool.name === 'document_find') {
+        return { error: 'Unknown argument spec. Put search fields at the top level, e.g. {"workspace":"work","context":"/Projects","features":["data/schema/task"]}.' };
+    }
     if (unknown.length) return { error: `Unknown argument ${unknown.join(', ')}. ${tool.tool.name} takes: ${Object.keys(tool.source).join(', ') || 'no arguments'}` };
     const missing = tool.required.filter(name => args[name] === undefined || args[name] === null);
     if (missing.length) return { error: `Missing required argument ${missing.join(', ')}` };
+    if (tool.prepare) {
+        const error = tool.prepare(args);
+        if (error) return { error };
+    }
     const entry = tool.variants.find(variant => variant.pathArgs.every(name => args[name] !== undefined && args[name] !== null));
 
     const path = {};
@@ -124,6 +134,7 @@ export function toolRequest(tool, args) {
         } else if (whole) body = value;
         else body[key] = value;
     }
+    if (entry.fixedBody) Object.assign(body, entry.fixedBody);
     // Ordinary parameters are single segments. A wildcard keeps its separators.
     const url = entry.url.replace(/:(\w+)|\*/g, (match, key) => key
         ? encodeURIComponent(path[key])

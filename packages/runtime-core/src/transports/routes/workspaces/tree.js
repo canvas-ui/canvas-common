@@ -1,3 +1,4 @@
+import { instructionsOf, effectiveInstructions } from '../../lib/folder-instructions.js';
 import { emailListPreview } from '../../../runtimes/workspace/connectors/imap/content.js';
 'use strict';
 
@@ -171,24 +172,6 @@ export default async function workspaceTreeRoutes(fastify) {
       }
     }
     return null;
-  }
-
-  // Folder instructions: plain-English guidance for agents in a layer's
-  // metadata.instructions. A path inherits the instructions of every path
-  // above it; they are collected root first at read time, never copied.
-  const instructionsOf = (layer) => {
-    const json = layer && typeof layer.toJSON === 'function' ? layer.toJSON() : layer;
-    const value = json?.metadata?.instructions;
-    return typeof value === 'string' && value.trim() ? value.trim() : null;
-  };
-  function effectiveInstructions(tree, path) {
-    if (typeof tree.getLayerForPath !== 'function') return [];
-    const segments = path.split('/').filter(Boolean);
-    const prefixes = ['/', ...segments.map((_, i) => `/${segments.slice(0, i + 1).join('/')}`)];
-    return prefixes.flatMap((prefix) => {
-      const instructions = instructionsOf(tree.getLayerForPath(prefix));
-      return instructions ? [{ path: prefix, instructions }] : [];
-    });
   }
 
   async function insertTreePath(tree, path, body = {}) {
@@ -424,10 +407,16 @@ export default async function workspaceTreeRoutes(fastify) {
   });
 
   fastify.get('/paths', {
+    schema: { querystring: { type: 'object', properties: {
+      query: { type: 'string', minLength: 1, description: 'Case-insensitive text anywhere in the full path, e.g. Canvas.' },
+      under: { type: 'string', pattern: '^/', description: 'Absolute subtree root, including the root itself, e.g. /Projects.' },
+      offset: { type: 'integer', minimum: 0, default: 0 },
+      limit: { type: 'integer', minimum: 1, description: 'Page size. Omit for all visible paths.' },
+    } } },
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'path_list',
-      description: 'List every path in a tree as plain strings, e.g. ["/", "/work", "/work/projects"]. Use it to find where documents can be filed and to check that a path exists.',
+      description: 'Find visible paths by query or under a subtree. Results are full paths, e.g. ["/", "/work", "/work/projects"]. Use it to find where documents can be filed and to check that a path exists.',
       args: { ...arg.workspace, ...arg.tree },
     } },
   }, async (request, reply) => {
@@ -435,8 +424,15 @@ export default async function workspaceTreeRoutes(fastify) {
       const resolved = await getTreeInstance(request, reply);
       if (!resolved) return;
       const base = treeScopeBase(request);
-      const paths = resolved.tree.paths.filter(path => !base || path === base || path.startsWith(`${base}/`));
-      const responseObject = new ResponseObject().found(paths, 'Tree paths retrieved successfully', 200, paths.length);
+      const { query, under, offset, limit } = request.query;
+      const root = under?.replace(/\/+$/, '');
+      const needle = query?.toLowerCase();
+      const paths = resolved.tree.paths.filter(path =>
+        (!base || path === base || path.startsWith(`${base}/`)) &&
+        (!root || path === root || path.startsWith(`${root}/`)) &&
+        (!needle || path.toLowerCase().includes(needle)));
+      const page = paths.slice(offset, limit ? offset + limit : undefined);
+      const responseObject = new ResponseObject().found(page, 'Tree paths retrieved successfully', 200, page.length, paths.length);
       return reply.code(responseObject.statusCode).send(responseObject.getResponse());
     } catch (error) {
       fastify.log.error(`Get workspace tree paths error for ID ${request.params.id}: ${error.message}`);
@@ -462,7 +458,7 @@ export default async function workspaceTreeRoutes(fastify) {
         const responseObject = new ResponseObject().notFound(`Path not found: ${path}`);
         return reply.code(responseObject.statusCode).send(responseObject.getResponse());
       }
-      const view = { ...node, instructions: instructionsOf(node), effectiveInstructions: effectiveInstructions(resolved.tree, path) };
+      const view = { ...node, instructions: instructionsOf(node), effectiveInstructions: effectiveInstructions(resolved.tree, path, treeScopeBase(request)) };
       const responseObject = new ResponseObject().found(view, 'Tree path retrieved successfully');
       return reply.code(responseObject.statusCode).send(responseObject.getResponse());
     } catch (error) {

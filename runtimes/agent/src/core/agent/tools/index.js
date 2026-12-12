@@ -6,7 +6,9 @@ import { defineTool } from '@earendil-works/pi-coding-agent';
 
 import { CanvasApiClient } from './client.js';
 import { createTreeTools } from './trees.js';
+import { createCanvasSurfaceTools } from './canvases.js';
 import { connectionTools } from './connections.js';
+import { createAutomationTools } from './automation.js';
 import {
     SCHEMA_HELP,
     extractSubtree,
@@ -275,7 +277,7 @@ async function createScopedTools(env) {
         description:
             'Insert a document into your scope. Provide "schema" (short name such as note, task, tab, link, '
             + 'event or a full data/schema/... id) and "data" (e.g. note: { title, content }; task: { title, '
-            + 'description, status, dueDate (ISO timestamp or YYYY-MM-DD), priority (1 highest to 9 lowest) }; tab: { url, title }; link: { uri, label, tags }) plus an optional path relative to your scope. Call canvas_schema_get for fields and an example. The tasks timeline is derived automatically. Missing paths are created unless createPath is false. Returns id, created (true only for a new document), status and path. Changed content can create a new document; use canvas_document_link to file existing IDs without rewriting. Requires write permission.',
+            + 'description, status, dueDate (ISO timestamp or YYYY-MM-DD), priority (1 highest to 9 lowest) }; tab: { url, title }; link: { uri, label, tags }) plus an optional path relative to your scope. Call canvas_schema_get for fields and an example. The tasks timeline is derived automatically. Missing paths are created unless createPath is false. Returns id, created (true only for a new document), status and path. Changed content can create a new document; use canvas_document_link to file existing IDs without rewriting. Before filing under a path you have not checked yet, read its instructions with canvas_path_get. Requires write permission.',
         parameters: Type.Object({
             schema: Type.String({ description: `Document type: ${SCHEMA_HELP}` }),
             data: Type.Object({}, { additionalProperties: true, description: 'Schema-specific document payload as a JSON object, not a JSON-encoded string. Call canvas_schema_get for required fields.' }),
@@ -311,7 +313,7 @@ async function createScopedTools(env) {
     const canvasLink = defineTool({
         name: 'canvas_document_link',
         label: 'Canvas Link',
-        description: 'File existing documents at another path in your scope, preserving their content, dates, checksums and versions. Use this instead of re-inserting document data. Returns linked IDs for new memberships and alreadyLinked IDs for existing memberships (context paths use AND-ed layer bitmaps, not filing history). Missing paths are created by default; created reports whether this call created the path. Requires write permission; documents must already be accessible within your scope.',
+        description: 'File existing documents at another path in your scope, preserving their content, dates, checksums and versions. Use this instead of re-inserting document data. Returns linked IDs for new memberships and alreadyLinked IDs for existing memberships (context paths use AND-ed layer bitmaps, not filing history). Missing paths are created by default; created reports whether this call created the path. Before filing under a path you have not checked yet, read its instructions with canvas_path_get. Requires write permission; documents must already be accessible within your scope.',
         parameters: Type.Object({
             documentIds: Type.Array(Type.Integer({ minimum: 1 }), { minItems: 1, description: 'Existing document IDs to attach; never sends document content.' }),
             path: Type.String({ description: 'Destination path relative to your scope' }),
@@ -497,6 +499,7 @@ async function createScopedTools(env) {
     return [
         canvasContext,
         ...createTreeTools({ client, workspaceParams, resolveWorkspace, basePath, permissions, readPermissions, scopedPath, toolResult, toolError }),
+        ...createCanvasSurfaceTools({ client, workspaceParams, resolveWorkspace, basePath, permissions, scopedPath, toolResult, toolError }),
         canvasFind,
         canvasGet,
         canvasGetByHash,
@@ -504,6 +507,7 @@ async function createScopedTools(env) {
         canvasLocations,
         canvasSchema,
         canvasFeatures,
+        ...await createAutomationTools({ client, workspaceParams, resolveWorkspace, basePath, isGlobal, toolResult, toolError }),
         ...(permissions?.includes('write') ? [canvasInsert, canvasLink, canvasUnlink, canvasUpdate, canvasDownload, canvasCopyBackend, canvasMoveBackend] : []),
         canvasNotify,
         canvasMessageAccounts,

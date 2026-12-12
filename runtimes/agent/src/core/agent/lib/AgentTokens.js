@@ -13,7 +13,9 @@ import { v4 as uuidv4 } from 'uuid';
 
 export const AGENT_TOKEN_PREFIX = 'canvas-agent-';
 
-const AGENT_TOKEN_PERMISSIONS = ['read', 'write'];
+// read / write apply to the bound workspace data. screens lets the agent see the
+// owner's devices and screens, place canvases on them and send them commands.
+const AGENT_TOKEN_PERMISSIONS = ['read', 'write', 'screens'];
 
 export function hashToken(tokenValue) {
     return `sha256:${crypto.createHash('sha256').update(tokenValue).digest('hex')}`;

@@ -114,7 +114,7 @@ export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'd
     try {
         page = await discoverBackfillDocuments(workspace, { path, ids, filters, paths: rulePaths, recursive: rule?.when?.pathExact === undefined, schemas, limit, offset });
     } catch (error) {
-        throw new Error(`Document discovery failed (workspace active?): ${error.message}`);
+        throw new Error(`Document discovery failed (workspace active?): ${error.message}`, { cause: error });
     }
     const { docs, nextOffset, total } = page;
 
@@ -150,6 +150,7 @@ export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'd
 
     return {
         target: ruleId ? { ruleId } : { hookFile }, event, dryRun,
+        scope: { path, ids, filters, rulePaths, schemas, limit, offset },
         processed: docs.length, total, nextOffset, matched, failed, results,
     };
 }

@@ -74,11 +74,28 @@ function readCookie(request, name) {
   return null;
 }
 
-/**
- * Workspace document routes handler for the API
- * @param {FastifyInstance} fastify - Fastify instance
- * @param {Object} options - Plugin options
- */
+// Named MCP tools keep pages small. REST and explicit ID/count requests
+// retain the native query contract, including limit 0 for all IDs.
+function prepareListing(args) {
+  const options = { ...args.options, ...args };
+  if (args.scope === 'workspace' && args.path) return 'Remove scope: workspace to filter by path, or omit path for the whole workspace.';
+  for (const key of ['idsOnly', 'countOnly']) {
+    if (options[key] !== undefined && typeof options[key] !== 'boolean') return 'Pass ' + key + ' as true or false without quotes.';
+  }
+  if (options.idsOnly === true || options.countOnly === true) return;
+  const limit = options.limit ?? 25;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) return 'Use limit 1–100 with offset for summaries, or idsOnly:true with limit:0 for all IDs.';
+  args.limit = limit;
+}
+
+const newDocument = {
+  type: 'object', required: ['schema', 'data'],
+  properties: {
+    schema: { type: 'string', description: 'Full schema ID, e.g. data/schema/task.' },
+    data: { type: 'object', additionalProperties: true, description: 'Fields from schema_get, e.g. {"title":"Review expenses","status":"pending"}.' },
+  },
+};
+
 export default async function workspaceDocumentRoutes(fastify, _options) {
   // `device/*` is engine-owned: synapsd DERIVES presence from a document's
   // locations. Clients neither assert it nor have it injected on their behalf —
@@ -600,8 +617,8 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
   fastify.get('/', {
     onRequest: [fastify.authenticate],
     config: { mcp: {
-      name: 'document_list',
-      description: 'List the documents under one tree path, newest first, or search them by text when query is given. This is the simple search: one path, optional text, optional feature and date filters. Use document_find when you need several paths, relations, counts or a directory tree with exact folder membership.',
+      name: 'document_list', prepare: prepareListing, summarize: true,
+      description: 'List compact summaries under one tree path (document_get for details, nextOffset for more), newest first, or search them by text when query is given. This is the simple search: one path, optional text, optional feature and date filters. Use document_find when you need several paths, relations, counts or a directory tree with exact folder membership.',
       args: {
         ...arg.workspace, ...arg.documentPath,
         q: { name: 'query', description: 'Search text. Words match in any order; "double quotes" match a phrase; a leading - excludes a word. Omit to list everything under the path.' },
@@ -612,7 +629,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         filters: { description: 'Timeline filters, e.g. t:content:2026-10-01..2026-10-31 or t:crud:updated:thisWeek.' },
         scope: { description: 'workspace ignores path and covers every document in the workspace. Default path.' },
         sortBy: { description: 'Timeline to sort a listing by, e.g. content, crud:created, crud:updated. Text search results stay ranked by relevance.' },
-        limit: { description: 'Page size. Default 200.' },
+        limit: { description: 'Page size 1–100, default 25. With idsOnly, 0 returns all IDs.' },
         idsOnly: { description: 'Return document ids instead of full documents.' },
       },
       only: ['context', 'treeNameOrTreeId', 'treeType', 'q', 'match', 'allOf', 'anyOf', 'noneOf', 'filters', 'scope', 'sortBy', 'order', 'limit', 'offset', 'idsOnly'],
@@ -678,9 +695,14 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
   fastify.post('/search', {
     onRequest: [fastify.authenticate],
     config: { mcp: {
-      name: 'document_find',
-      description: 'Find documents with a structured query. Every argument is optional and they intersect: text (query), tree paths (context, directory or paths), features, timeline filters, relations (rel) and ids. No arguments selects the whole workspace. Set countOnly for a count or idsOnly for ids without loading documents. For a plain listing or text search under one path, document_list is simpler.',
-      args: { ...arg.workspace },
+      name: 'document_find', prepare: prepareListing, summarize: true,
+      description: 'Find documents with a structured query. Supply workspace and put filters at the top level, e.g. {"workspace":"work","context":"/Projects","features":["data/schema/task"],"idsOnly":true}. Combine query, context, directory or paths with features, timeline filters, relations (rel) and ids. Workspace alone selects all accessible documents. Set countOnly for a count or idsOnly for ids without loading documents. Summaries default to 25 hits (max 100). Use nextOffset as offset and document_get for details. For one path use document_list.',
+      args: {
+        ...arg.workspace,
+        limit: { description: 'Summary page size 1–100, default 25. With idsOnly, 0 returns all IDs.' },
+        rel: { description: 'Relation anchor(s), e.g. {"p":"includes","of":[1001,1002]} for attachments of two emails. Use dir:"in" for parents.' },
+        paths: { description: 'Union paths like ["ctx:/Work","dir:/Inbox"] or use {in:["ctx:/Work"],not:["ctx:/Done"]}. Other filter groups intersect.' },
+      },
     } },
     validatorCompiler: ({ schema }) => queryValidator.compile(schema),
     schema: {
@@ -887,10 +909,14 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     config: { mcp: [
       {
         name: 'document_add',
+        prepare: ({ documents }) => {
+          const items = Array.isArray(documents) ? documents : [documents];
+          if (items.some(item => item?.id !== undefined)) return 'Use document_update for an existing id or document_link to file it. document_add takes {schema, data} without id.';
+        },
         description: 'Add new documents (notes, links, tasks and other typed documents) to a workspace and file them under a tree path. Each document is { schema, data }, where schema is a full id such as data/schema/note and data holds the fields of that type; schema_get lists them. A document whose content already exists is not duplicated: the existing one is filed under the path. To file documents that already exist by id, use document_link. Before filing under a path you have not checked yet, read its instructions with path_get.',
         args: {
           ...arg.workspace, ...arg.documentPath,
-          documents: { description: 'One document or an array of documents, each { schema, data }, e.g. { "schema": "data/schema/note", "data": { "title": "Shopping", "content": "milk" } }.' },
+          documents: { schema: { oneOf: [newDocument, { type: 'array', minItems: 1, items: newDocument }] }, description: 'One document or an array of documents, each { schema, data }, e.g. { "schema": "data/schema/note", "data": { "title": "Shopping", "content": "milk" } }.' },
           features: { description: 'Extra feature keys to set on every added document, e.g. tag/finance.' },
         },
         only: ['documents', 'context', 'treeNameOrTreeId', 'treeType', 'features', 'createPath', 'returnDetails'],
@@ -898,7 +924,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       },
       {
         name: 'document_link',
-        description: 'File existing documents under a tree path by id, without changing their content. In a context tree, linking to /a/b makes the document a member of both a and b. Linking does not remove a document from the paths it is already in; to move a document, link it to the new path and then document_unlink it from the old one. Before filing under a path you have not checked yet, read its instructions with path_get.',
+        description: 'File existing documents under a tree path by id, without changing their content. In a context tree, linking to /a/b makes the document a member of both a and b. Linking does not remove a document from the paths it is already in; for a virtual move, verify the new membership before document_unlink on the old path. To move stored bytes within one backend, look up objects/rename with api_route_list. Before filing under a path you have not checked yet, read its instructions with path_get.',
         args: { ...arg.workspace, ...arg.documentPath },
         only: ['documentIds', 'context', 'treeNameOrTreeId', 'treeType', 'createPath'],
         required: ['documentIds', 'context'],
@@ -921,7 +947,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
               context: { type: ['string', 'array'], items: { type: 'string' } },
               features: { type: 'array', items: { type: 'string' } },
               createPath: { type: 'boolean', description: 'Create missing destination paths (default true). False requires every path to exist; returns 404 without inserting when one is missing. Never falls back to root.' },
-              returnDetails: { type: 'boolean', description: 'For documents, return one {id, created, status: created|existing|updated} result per input instead of IDs. Computed during the write, including checksum and in-batch deduplication. Use documentIds to link without changing content.' },
+              returnDetails: { type: 'boolean', description: 'For documents, return one {id, created, status: created|existing|updated} result per input instead of IDs. Computed during the write, including checksum and in-batch deduplication. Use document_link for existing IDs.' },
               documents: { oneOf: [{ type: 'object' }, { type: 'array' }] },
               documentIds: {
                 description: 'Link existing IDs without changing document content, dates, checksums or versions. Every ID must be accessible within an agent token’s bound context. Returns successful and failed items; thread roots also file their replies.',
@@ -1095,8 +1121,19 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [fastify.authenticateClient],
     config: { mcp: {
       name: 'document_update',
+      prepare: ({ documents }) => {
+        if (!Array.isArray(documents) || !documents.length) return 'Pass documents as a non-empty array of {id, data}.';
+        const index = documents.findIndex(doc => !doc || !['number', 'string'].includes(typeof doc.id) || !Number.isSafeInteger(Number(doc.id)) || !/^[1-9]\d*$/.test(String(doc.id)) || !doc.data || typeof doc.data !== 'object' || Array.isArray(doc.data));
+        if (index >= 0) return `documents[${index}] requires an existing numeric id and complete data object. Read document_get first or use document_add to create.`;
+      },
       description: 'Change existing documents. Each item carries the id of the document and the fields to replace; data replaces the whole data object, so read the document with document_get first and send the complete new data. To change where a document is filed use document_link and document_unlink.',
-      args: { ...arg.workspace, documents: { description: 'Documents to update, each { id, data, ... }, e.g. [{ "id": 100001, "data": { "title": "New title", "content": "..." } }].' } },
+      args: { ...arg.workspace, documents: { schema: {
+        type: 'array', minItems: 1, items: { type: 'object', required: ['id', 'data'], properties: {
+          id: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string', pattern: '^[1-9][0-9]*$' }] },
+          data: { type: 'object', additionalProperties: true, description: 'Complete replacement data including fields to retain.' },
+          schema: newDocument.properties.schema,
+        } },
+      }, description: 'Documents to update, each { id, data, ... }, e.g. [{ "id": 100001, "data": { "title": "New title", "content": "..." } }].' } },
       only: ['documents'],
     } },
     schema: {
@@ -1306,7 +1343,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'document_unlink',
-      description: 'Remove documents from a tree path without deleting them; they stay in the workspace and in their other paths. In a context tree this clears membership of the last path segment only: unlinking from /a/b leaves the document in /a. Unlinking from / is refused, and so is the backends tree, which only sync changes (path_delete clears a stale folder there).',
+      description: 'Remove virtual membership without moving stored bytes. For a keyed file move look up objects/rename with api_route_list. Unlink documents from a tree path without deleting them; they stay in the workspace and in their other paths. In a context tree this clears membership of the last path segment only: unlinking from /a/b leaves the document in /a. Unlinking from / is refused, and so is the backends tree, which only sync changes (path_delete clears a stale folder there).',
       args: { ...arg.workspace, ...arg.documentPath },
       body: 'documentIds',
       only: ['context', 'treeNameOrTreeId', 'treeType'],

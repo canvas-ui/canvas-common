@@ -559,7 +559,7 @@ export default async function agentRoutes(fastify, _options) {
                 type: { type: 'string', enum: ['workspace', 'path', 'context', 'global'] },
                 workspace: { type: 'string' }, path: { type: 'string' }, context: { type: 'string' },
             } },
-            permissions: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', enum: ['read', 'write'] } },
+            permissions: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', enum: ['read', 'write', 'screens'] } },
         },
     };
     fastify.put('/:agentIdentifier/access', {

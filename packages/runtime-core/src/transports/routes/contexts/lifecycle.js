@@ -1,5 +1,7 @@
 'use strict';
 
+import { treeScopeBase } from '../../middleware/tree-scope.js';
+import { effectiveInstructions } from '../../lib/folder-instructions.js';
 import ResponseObject from '../../ResponseObject.js';
 import { validateUser } from '../../auth/strategies.js';
 import { resolveContextAddress } from '../../middleware/address-resolver.js';
@@ -105,10 +107,14 @@ export default async function lifecycleRoutes(fastify, _options) {
     onRequest: [fastify.authenticate, resolveContextAddress],
     config: { mcp: {
       name: 'context_get',
-      description: 'Get one context: the workspace and tree path it currently points at (url), its saved filters and settings.',
+      description: 'Resume a named context without switching views. Returns its current URL, workspace, tree and path, inherited folder guidance and permitted context actions. Use context_list for IDs. Pass overview:false for saved filters and settings.',
+      prepare: args => { args.overview ??= true; },
       args: contextArg,
     } },
     schema: {
+      querystring: { type: 'object', properties: {
+        overview: { type: 'boolean', description: 'Default true for compact discovery. False returns full context settings.' },
+      } },
       params: {
         type: 'object',
         required: ['id'],
@@ -127,7 +133,24 @@ export default async function lifecycleRoutes(fastify, _options) {
         return reply.code(response.statusCode).send(response.getResponse());
       }
 
+      if (treeScopeBase(request)) return reply.code(403).send({ message: 'A path-bound agent can use path_get to read its own folder.' });
       const responsePayload = context.toJSON({ includeLive: true });
+
+      if (request.query.overview) {
+        const { id, name, url, path, workspaceId, workspaceName, workspaceActive, treeId } = responsePayload;
+        const token = request.resourceToken;
+        const allowed = (permission, level) => (!token || token.permissions?.includes(permission))
+          && context.checkPermission(request.user.id, level);
+        const read = allowed('read', 'documentRead');
+        const tree = workspaceActive && read && treeId ? context.workspace.getTree(treeId) : null;
+        const overview = {
+          id, name, url, workspaceId, workspaceName, workspaceActive, treeId, path,
+          treeName: tree?.name, treeType: tree?.type,
+          effectiveInstructions: tree && path ? effectiveInstructions(tree, path) : [],
+          actions: { read, file: Boolean(tree && tree.name !== 'backends' && allowed('write', 'documentWrite')) },
+        };
+        return reply.send(new ResponseObject().success(overview, 'Context overview').getResponse());
+      }
 
       // Include resource address if it was resolved from user/resource format
       if (request.originalAddress) {

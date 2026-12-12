@@ -469,7 +469,7 @@ export default async function workspaceHooksRoutes(fastify) {
     onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
     config: { mcp: {
       name: 'hook_explain',
-      description: 'Show which rules and hooks would fire for a document and why each one matches or not, without running anything. Use it when a rule did not act on a document.',
+      description: 'Show which rules and hooks would fire for a document and why each one matches or not, without running anything. Use it when a rule did not act on a document. For a batch use hook_backfill_preview.',
       args: { ...arg.workspace },
     } },
     schema: {
@@ -596,12 +596,25 @@ export default async function workspaceHooksRoutes(fastify) {
   // tree-qualified ones like 'backends:/github/x' — evaluate against where
   // the document is filed right now.
   fastify.post('/backfill', {
+    config: { mcp: {
+      name: 'hook_backfill_preview',
+      description: 'Preview one rule against existing documents without executing actions. For one document use hook_explain. Narrow by ids, folder path and timeline filters before paging. Return matched, total, per-document checks and nextOffset. Actual execution requires a separate authorized REST request.',
+      args: { ...arg.workspace,
+        ruleId: { description: 'Rule ID from the rules file.' },
+        filters: { description: 'document_find filters, e.g. ["t:content:2026-12-01..2026-12-31"].' },
+        path: { description: 'Folder subtree, e.g. dir:/Upload/Doklady. Intersects the rule scope.' },
+        ids: { description: 'Only evaluate these document IDs.' },
+      },
+      only: ['ruleId', 'schema', 'event', 'filters', 'ids', 'path', 'limit', 'offset'],
+      required: ['ruleId'], fixedBody: { dryRun: true },
+    } },
     // A dry run only evaluates matchers, so the read level is enough for it.
     onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('read')],
     preHandler: async (request, reply) => {
       if (request.body?.dryRun !== true) return requireAutomation('write')(request, reply);
     },
     schema: {
+      description: 'Preview one rule or run a rule or script on existing documents. Pass exactly one of ruleId or hookFile. Set dryRun:true explicitly to skip actions (default false). A script preview lists candidates only. Narrow before paging with ids, a folder subtree (path, e.g. dir:/Upload) and document_find filters such as ["t:content:2026-12-01..2026-12-31"]. Follow nextOffset with the same scope.',
       body: {
         type: 'object',
         properties: {

@@ -45,19 +45,24 @@ export function createTreeTools({ client, workspaceParams, resolveWorkspace, bas
     add('tree_list', 'List accessible trees and their types. Context paths AND shared node bitmaps; directory trees have exact folder membership and recursive descendant queries.',
         { type: Type.Optional(treeType) }, 'GET', treesUrl, p => ({ query: pick(p, ['type']) }));
     add('tree_get', 'Get the tree structure and node metadata. Subtree bindings see only their path spine and descendants.', tree, 'GET', treeUrl);
-    add('path_list', 'List accessible workspace-absolute paths in a tree. Strip the binding prefix before passing a path to path-management tools.', tree, 'GET', p => `${treeUrl(p)}/paths`);
+    add('path_list', 'List accessible workspace-absolute paths in a tree. Strip the binding prefix before passing a path to path-management tools.', {
+        ...tree, query: Type.Optional(string('Case-insensitive text in the full path.')),
+        under: Type.Optional(string('Subtree root relative to your binding.')),
+        limit: Type.Optional(Type.Integer({ minimum: 1 })), offset: Type.Optional(Type.Integer({ minimum: 0 })),
+    }, 'GET', p => `${treeUrl(p)}/paths`, p => ({ query: { ...pick(p, ['query', 'limit', 'offset']), ...(p.under && { under: absolute(p.under) }) } }));
     add('tree_create', 'Create a named context or directory tree. Requires a workspace-wide binding.', { name: string('New tree name'), type: treeType }, 'POST', treesUrl,
         p => ({ body: pick(p, ['name', 'type']) }), true);
     add('tree_rename', 'Rename a tree. Reserved/protected trees cannot be renamed.', { tree: string('Tree name or ID'), name: string('New name') }, 'PATCH', treeUrl, p => ({ body: { name: p.name } }), true);
     add('tree_delete', 'Delete a tree and its organization. Reserved/protected trees cannot be deleted. This does not delete document content.', { tree: string('Tree name or ID') }, 'DELETE', treeUrl, undefined, true);
-    add('path_get', 'Get one folder/layer node by path.', { ...tree, ...path }, 'GET', pathUrl);
+    add('path_get', 'Get one folder/layer node by path, with its folder instructions: instructions is the guidance set on this path, effectiveInstructions lists it with the guidance inherited from the paths above, root first. Read it before filing documents under a path and follow it unless it conflicts with permissions or the user\'s instructions.', { ...tree, ...path }, 'GET', pathUrl);
     add('path_create', 'Create a folder path including missing ancestors. Context trees reuse named layer bitmaps; directory trees create directory nodes. Existing paths are unchanged. Backend mirror folders must be created through storage operations.',
         { ...tree, ...path, type: Type.Optional(Type.Union(['context', 'directory', 'canvas'].map(value => Type.Literal(value)))),
             autoCreateLayers: Type.Optional(Type.Boolean({ description: 'Context trees: create missing layers (default true).' })),
             querySpec: Type.Optional(object), metadata: Type.Optional(object) }, 'PUT', pathUrl,
         p => ({ body: pick(p, ['type', 'autoCreateLayers', 'querySpec', 'metadata']) }));
-    add('path_update', 'Update node presentation, metadata or a saved canvas querySpec. Context-layer changes affect every path sharing the layer; requires a workspace-wide binding.',
-        { ...tree, ...path, ...presentation }, 'PATCH', pathUrl, p => ({ body: pick(p, Object.keys(presentation)) }), true);
+    const instructions = { instructions: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: 'Plain-English guidance for agents about this path and the paths below it, e.g. "Store invoices only". null or an empty string clears it; the rest of the metadata is kept.' })) };
+    add('path_update', 'Update node presentation, metadata, folder instructions or a saved canvas querySpec. Context-layer changes affect every path sharing the layer; requires a workspace-wide binding.',
+        { ...tree, ...path, ...presentation, ...instructions }, 'PATCH', pathUrl, p => ({ body: pick(p, [...Object.keys(presentation), 'instructions']) }), true);
     const target = { ...tree, ...path, to: string('Destination relative to the binding. In context trees, an existing path is the destination parent; a new leaf on move renames the shared layer. Directory targets may be a parent or a full new path.'),
         targetTree: Type.Optional(string('Destination tree; omitted means the source tree. Cross-tree operations require workspace-wide access.')), ...recursive };
     const destination = p => ({ ...pick(p, ['recursive', 'mergeDown']), to: absolute(p.to),
