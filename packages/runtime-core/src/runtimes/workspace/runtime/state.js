@@ -33,7 +33,6 @@ export function createWorkspaceState() {
         configuredInferd: null,
         inferd: null,
         embedEligibilityPending: new Set(),
-        inferdRegistered: false,
-        embedStoreCount: 0
+        inferdRegistered: false
     };
 }

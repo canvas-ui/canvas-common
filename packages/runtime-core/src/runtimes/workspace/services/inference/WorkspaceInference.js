@@ -87,41 +87,11 @@ export default class WorkspaceInference {
     // pushes them back here. These two methods are the workspace-level adapter
     // the inferd service registers with (storeVectors + resolveInput).
 
-    // Mid-ingest maintenance cadence: every N vector upserts, compact the Lance
-    // tables + refresh the ANN index. Each upsert is its own delete+add commit,
-    // so a bulk import otherwise accumulates thousands of tiny fragments that
-    // every query must brute-force scan — search latency grows with ingest
-    // progress until it times out. Runs inside the (sequential) inferd queue
-    // handler, so it never races other vector writes.
-    static #EMBED_OPTIMIZE_EVERY = Math.max(50, Number(process.env.CANVAS_INFERD_OPTIMIZE_EVERY) || 500);
-
     /** Vector sink: persist inferd-computed chunk vectors into a synapsd space. */
     async storeDocumentEmbeddings(docId, schema, updatedAt, chunks, opts = {}) {
-        const res = await this.#runtime.getActiveDb().storeDocumentEmbeddings(
+        return this.#runtime.getActiveDb().storeDocumentEmbeddings(
             parseDocumentId(docId, 'Document ID'), schema, updatedAt, chunks, opts,
         );
-        if (++this.#runtime.state.embedStoreCount >= WorkspaceInference.#EMBED_OPTIMIZE_EVERY) {
-            this.#runtime.state.embedStoreCount = 0;
-            await this.#optimizeSearchIndexes('mid-ingest');
-        }
-        return res;
-    }
-
-    /**
-     * Compact Lance fragments, prune old versions and (re)build ANN indexes for
-     * all vector spaces + the FTS table. Best-effort: FTS compaction can lose a
-     * commit race against concurrent document puts (chokidar ingest) — that
-     * attempt aborts harmlessly and the next cadence retries.
-     */
-    async #optimizeSearchIndexes(reason) {
-        const db = this.#runtime.getActiveDb();
-        try {
-            await db.optimizeVectors();
-            await db.optimizeLance();
-            this.#runtime.state.logger.info({ workspaceId: this.#workspace.id, reason }, 'Search indexes optimized');
-        } catch (error) {
-            this.#runtime.state.logger.warn({ workspaceId: this.#workspace.id, reason, error: error.message }, 'Search index optimize failed');
-        }
     }
 
     /**
@@ -197,15 +167,6 @@ export default class WorkspaceInference {
             clearSpace: (space) => this.#workspace.clearSpace(space),
             imageDocumentIds: (scope) => this.#workspace.imageDocumentIds(scope),
             setSummary: (docId, text) => this.#workspace.setDocumentSummary(docId, text),
-            onQueueDrained: () => {
-                // The shared queue drains after every trickle (a single note
-                // save); a full compact + HNSW rebuild per save would dwarf the
-                // ingest itself. Only optimize once enough upserts accumulated —
-                // queries tolerate a few dozen fragments fine.
-                if (this.#runtime.state.embedStoreCount < 50) { return; }
-                this.#runtime.state.embedStoreCount = 0;
-                return this.#optimizeSearchIndexes('queue-drained');
-            },
         }, { userId: this.#workspace.owner, config: this.#runtime.config.resolveCredentials(this.#workspace.inferdConfig) });
         // Live enqueue: new + content-updated docs. Blob ingestion also lands as
         // document.inserted (WorkspaceStoredIndex creates docs), so this covers
