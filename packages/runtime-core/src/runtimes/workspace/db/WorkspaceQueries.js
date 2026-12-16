@@ -13,6 +13,7 @@ export default class WorkspaceQueries {
         const querySpec = this.#runtime.docs.normalizeQuerySpec(this.composeCanvasQuerySpec(spec));
         const searchQuery = querySpec.query ?? querySpec.search ?? querySpec.q;
         if (typeof searchQuery === 'string' && searchQuery.trim()) {
+            if (querySpec.maxDistance === undefined) { querySpec.maxDistance = Workspace.DEFAULT_MAX_COSINE_DISTANCE; }
             return await this.#runtime.getActiveDb().search(querySpec, options);
         }
         return await this.#runtime.getActiveDb().list(querySpec, options);
@@ -98,7 +99,7 @@ export default class WorkspaceQueries {
                 ? { label: entry.label, spec: this.#workspace.normalizeSessionSpec(entry.spec) }
                 : this.#workspace.normalizeSessionSpec(entry));
 
-        const session = await db.openSession(list, opts);
+        const session = await db.openSession(list, { ...opts, maxDistance: Workspace.DEFAULT_MAX_COSINE_DISTANCE });
         this.#runtime.state.sessions.add(session);
         const close = session.close.bind(session);
         session.close = () => { this.#runtime.state.sessions.delete(session); close(); };

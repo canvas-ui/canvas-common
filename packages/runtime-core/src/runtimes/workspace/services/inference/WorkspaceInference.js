@@ -69,13 +69,8 @@ export default class WorkspaceInference {
      * this workspace, or only those under `scope` (`ctx://…` / `dir://…`).
      */
     async imageDocumentIds(scope = null) {
-        const bitmap = await this.#workspace.getBitmap('data/mime/image', { includeData: true });
-        const ids = Array.isArray(bitmap?.ids) ? bitmap.ids : [];
-        if (!scope) { return ids; }
-        const under = await this.documentIdsUnderScope(scope);
-        if (under === null) { throw new Error(`Unknown path scope: ${scope}`); }
-        const inScope = new Set(under);
-        return ids.filter(id => inScope.has(id));
+        const bitmap = await this.#workspace.getBitmap('data/mime/image', { includeData: true, scope });
+        return bitmap?.ids ?? [];
     }
 
     /** Store a caption the daemon produced. */
@@ -155,16 +150,17 @@ export default class WorkspaceInference {
     }
 
     /** Document ids under a `ctx://` / `dir://` path — scopes a partial re-embed. */
-    async documentIdsUnderScope(scope) {
-        return await this.#runtime.getActiveDb().documentIdsUnderScope(scope);
+    async documentIdsUnderScope(scope, options) {
+        return await this.#runtime.getActiveDb().documentIdsUnderScope(scope, options);
     }
 
     /** Ledger read: docIds that match `schemas` but have no embedding for `space`. */
-    async getUnembeddedDocIds(space = 'text', schemas = null) {
-        const ids = await this.#runtime.getActiveDb().getUnembeddedDocIds(space, schemas);
+    async getUnembeddedDocIds(space = 'text', schemas = null, page) {
+        const ids = await this.#runtime.getActiveDb().getUnembeddedDocIds(space, schemas, page);
         const eligible = [];
         for (const id of ids) if (await this.#runtime.contacts.isUserFiled(id, { authoredRoot: true })) eligible.push(id);
-        return eligible;
+        // Advance over excluded documents too, even on an entirely ineligible page.
+        return page ? { ids: eligible, next: ids.length === page.limit ? ids.at(-1) : null } : eligible;
     }
 
     /** Wipe an embedding space (vectors + presence + seen) for a full re-embed. */
@@ -196,8 +192,8 @@ export default class WorkspaceInference {
             resolveInput: (docId) => this.#workspace.resolveEmbeddingInput(docId),
             storeVectors: (docId, schema, updatedAt, chunks, opts) =>
                 this.#workspace.storeDocumentEmbeddings(docId, schema, updatedAt, chunks, opts),
-            getUnembedded: (space, schemas) => this.#workspace.getUnembeddedDocIds(space, schemas),
-            documentIdsUnderScope: (scope) => this.#workspace.documentIdsUnderScope(scope),
+            getUnembedded: (space, schemas, page) => this.#workspace.getUnembeddedDocIds(space, schemas, page),
+            scopeCount: (scope) => this.#workspace.documentIdsUnderScope(scope, { countOnly: true }),
             clearSpace: (space) => this.#workspace.clearSpace(space),
             imageDocumentIds: (scope) => this.#workspace.imageDocumentIds(scope),
             setSummary: (docId, text) => this.#workspace.setDocumentSummary(docId, text),
@@ -281,6 +277,7 @@ export default class WorkspaceInference {
         if (!await this.#runtime.contacts.isUserFiled(doc.id, { authoredRoot: true })) return null;
 
         const schema = doc.schema;
+        const revision = { version: doc.version, createdAt: doc.createdAt };
         const updatedAt = doc.updatedAt || new Date().toISOString();
         const chunkOpts = doc.indexOptions?.embeddingOptions?.chunking || {};
         const classification = classifyDocument(doc);
@@ -302,9 +299,9 @@ export default class WorkspaceInference {
             // model exists. Bytes must be reachable from this instance: stored://,
             // workspace files, or file://<deviceId> when the id is THIS device
             // (foreign-device locations throw and fall through to skip).
-            if (!classification.isBlob() || !contentType) { return { skip: true, schema, updatedAt, contentType, comment, summary }; }
+            if (!classification.isBlob() || !contentType) { return { skip: true, schema, revision, updatedAt, contentType, comment, summary }; }
             const modality = classification.embeddingModality();
-            if (!modality) { return { skip: true, schema, updatedAt, contentType, comment, summary }; }
+            if (!modality) { return { skip: true, schema, revision, updatedAt, contentType, comment, summary }; }
             let resolveError = null;
             const resolved = await this.#workspace.resolveDocument(doc).catch((e) => { resolveError = e; return null; });
             if (!resolved?.buffer) {
@@ -320,31 +317,33 @@ export default class WorkspaceInference {
                     locations: (doc.locations || []).map((l) => l.url),
                     error: resolveError?.message,
                 }, 'embed: could not resolve blob bytes (stale/unreachable locations)');
-                return { skip: true, schema, updatedAt, contentType, comment, summary };
+                return { skip: true, schema, revision, updatedAt, contentType, comment, summary };
             }
             if (modality === 'image') {
                 const enrichedAt = await this.#enrichImageDocMetadata(doc, resolved.buffer, contentType)
                     .catch((e) => { this.#runtime.state.logger.warn({ workspaceId: this.#workspace.id, docId: doc.id, error: e.message }, 'embed: image metadata enrichment failed'); return null; });
-                return { modality, schema, updatedAt: enrichedAt || updatedAt, bytes: resolved.buffer, contentType, comment, summary };
+                if (enrichedAt) { revision.version++; }
+                return { modality, schema, revision, updatedAt: enrichedAt || updatedAt, bytes: resolved.buffer, contentType, comment, summary };
             }
             const textAt = await this.#enrichTextDocMetadata(doc, resolved.buffer, contentType)
                 .catch((e) => { this.#runtime.state.logger.warn({ workspaceId: this.#workspace.id, docId: doc.id, error: e.message }, 'embed: text metadata enrichment failed'); return null; });
-            return { modality, schema, updatedAt: textAt || updatedAt, text: resolved.buffer.toString('utf8'), contentType, chunkOpts, comment, summary };
+            if (textAt) { revision.version++; }
+            return { modality, schema, revision, updatedAt: textAt || updatedAt, text: resolved.buffer.toString('utf8'), contentType, chunkOpts, comment, summary };
         }
 
         if (isEmail(doc)) {
             // Resolve only the document being processed. A missing blob must
             // fail/retry, not mark a preview-only vector as the complete email.
             const body = await resolveEmailBody(doc, this.#workspace.resolveDocument.bind(this.#workspace));
-            return { modality: 'text', schema, updatedAt, text: emailInferenceText(doc, body),
+            return { modality: 'text', schema, revision, updatedAt, text: emailInferenceText(doc, body),
                 contentType: 'text/plain', chunkOpts, comment, summary };
         }
 
         // JSON abstraction (note, etc.) → the text the doc exposes for embedding.
         const data = typeof doc.generateEmbeddingsData === 'function' ? doc.generateEmbeddingsData() : null;
         const text = Array.isArray(data) ? data.join('\n').trim() : (typeof data === 'string' ? data.trim() : '');
-        if (!text) { return { skip: true, schema, updatedAt, contentType, comment, summary }; }
-        return { modality: 'text', schema, updatedAt, text, contentType, chunkOpts, comment, summary };
+        if (!text) { return { skip: true, schema, revision, updatedAt, contentType, comment, summary }; }
+        return { modality: 'text', schema, revision, updatedAt, text, contentType, chunkOpts, comment, summary };
     }
 
     /**
