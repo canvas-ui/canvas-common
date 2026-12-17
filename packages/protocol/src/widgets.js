@@ -36,6 +36,21 @@ export const WIDGETS = Object.freeze({
             viewMode: { type: 'string', enum: ['table', 'card', 'tile'], default: 'table', description: 'How the documents are laid out.' },
         }),
     },
+    collection: {
+        title: 'Collection',
+        description: 'Documents from the canvas parent or selected folders below it. A tag links chosen documents without moving them.',
+        size: { w: 8, h: 6, minW: 4, minH: 3 },
+        mobileHeight: 0.9,
+        config: config({
+            title: { type: 'string', maxLength: 100, default: 'Collection', description: 'Display name, independent of the membership tag.' },
+            tag: { type: 'string', maxLength: 100, description: 'Tag without tag/ prefix. Omit for all matches.' },
+            documentType: { type: 'string', maxLength: 200, description: 'Required bitmap such as data/schema/file or data/mime/image.' },
+            folders: { type: 'array', maxItems: 100, items: { type: 'string', maxLength: 1024 }, description: 'Relative subfolders, e.g. ["2025/01","2026"]. Empty selects the parent.' },
+            recursive: boolean('Include directory descendants. Context paths already include descendants.', false),
+            pageSize: integer('Documents per page.', { maximum: 200, defaultValue: 50 }),
+            viewMode: { type: 'string', enum: ['table', 'card', 'tile'], default: 'tile', description: 'Document layout.' },
+        }),
+    },
     'recent-documents': {
         title: 'Recent documents',
         description: 'The most recently changed documents of the canvas.',
@@ -179,6 +194,14 @@ export function widgetProblems(type, widgetConfig = {}) {
         }
         const problem = valueProblem(value, properties[key]);
         if (problem) problems.push(`config.${key} ${problem}`);
+    }
+    if (type === 'collection' && !problems.length) {
+        const { folders = [], documentType, tag } = widgetConfig;
+        if (folders.some(path => /[\\\x00-\x1f]/.test(path) || path.split('/').some(part => !part.trim() || part === '.' || part === '..'))) {
+            problems.push('config.folders must contain relative subfolder paths without empty, . or .. segments');
+        }
+        if (documentType !== undefined && !/^data\/(schema|mime)\/[\w.+/-]+$/.test(documentType)) problems.push('config.documentType must be a data/schema/ or data/mime/ bitmap');
+        if (tag !== undefined && (!tag.trim() || tag.startsWith('tag/'))) problems.push('config.tag must be a non-empty tag without the tag/ prefix');
     }
     if (type === 'a2ui' && !problems.length) problems.push(...a2uiProblems(widgetConfig));
     return problems;

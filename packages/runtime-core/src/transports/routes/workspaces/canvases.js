@@ -4,7 +4,10 @@ import ResponseObject from '../../ResponseObject.js';
 import * as arg from '../../mcp/args.js';
 import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
 import { treeScopeBase } from '../../middleware/tree-scope.js';
-import { listWidgets } from '@augmentd-labs/canvas-protocol';
+import { normalizeBitmapKey } from '@augmentd-labs/canvas-synapsd/src/indexes/bitmaps/lib/keys.js';
+import { parseSpec } from '@augmentd-labs/canvas-synapsd/src/utils/spec.js';
+import { emailListPreview } from '../../../runtimes/workspace/connectors/imap/content.js';
+import { listWidgets, widgetProblems } from '@augmentd-labs/canvas-protocol';
 import { uiFromWidgets, uiWithWidget, widgetsFromUi } from '../../../runtimes/workspace/db/canvas-widgets.js';
 
 /**
@@ -229,6 +232,107 @@ export default async function workspaceCanvasRoutes(fastify) {
     } catch (error) {
       return fail(reply, error, 'Failed to create canvas');
     }
+  });
+
+  // Only a verified placement establishes a collection's root. A shared context
+  // layer can have different parents on different screens.
+  async function collectionSource(request) {
+    const { tree, canvas } = await findCanvas(request);
+    const { path, config = {} } = request.body || {};
+    const problems = widgetProblems('collection', config);
+    if (problems.length) throw inputError(problems.join('. '));
+    if (!canvas.paths.includes(path)) throw inputError('Choose an accessible path of this canvas', 403);
+    const parent = path.slice(0, path.lastIndexOf('/')) || '/';
+    const base = treeScopeBase(request);
+    if (!inside(base, parent)) throw inputError('Canvas parent is outside the bound path', 403);
+    const options = base ? { scope: { context: request.workspace.getContextTreeSelector(base) } } : {};
+    return { tree, parent, config, options, saved: canvas.querySpec || {} };
+  }
+
+  fastify.post('/:canvas/collection/sources', {
+    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+  }, async (request, reply) => {
+    try {
+      const { tree, parent } = await collectionSource(request);
+      let root = tree.buildJsonTree();
+      for (const name of parent.split('/').filter(Boolean)) root = root?.children?.find(child => child.name === name);
+      if (!root) throw inputError('Canvas parent no longer exists', 404);
+      const folders = [];
+      const visit = (node, prefix) => {
+        for (const child of node.children || []) {
+          const relative = prefix + child.name;
+          if (child.type !== 'canvas') folders.push(relative);
+          visit(child, relative + '/');
+        }
+      };
+      visit(root, '');
+      return send(reply, new ResponseObject().success({ parent, folders, treeType: tree.type }, 'Collection sources'));
+    } catch (error) { return fail(reply, error, 'Cannot list collection sources'); }
+  });
+
+  async function collectionDocuments(request, ids) {
+    const { tree, parent, config, options, saved } = await collectionSource(request);
+    const { page = 1, browse = false } = request.body;
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100000000 || typeof browse !== 'boolean') throw inputError('Use a positive integer page and boolean browse');
+    const paths = (config.folders?.length ? config.folders : ['']).map(folder => {
+      const path = folder ? (parent === '/' ? '/' : parent + '/') + folder : parent;
+      if (folder) {
+        const node = tree.getLayerForPath(path);
+        if (!node || node.type === 'canvas') throw inputError('Subfolder unavailable: ' + folder, 404);
+      }
+      return { type: tree.type, tree: tree.id, path, recursive: tree.type === 'directory' && config.recursive === true };
+    });
+    const tag = config.tag && 'tag/' + config.tag.trim();
+    const { features } = parseSpec({ features: saved.features });
+    if (config.documentType) features.allOf.push(config.documentType);
+    if (tag && !browse && !ids) features.allOf.push(tag);
+    const limit = ids?.length || config.pageSize || 50;
+    const documents = await request.workspace.list({
+      paths, limit, offset: ids ? 0 : (page - 1) * limit,
+      ...(ids ? { ids } : {}),
+      features,
+      filters: saved.filters || [],
+      query: saved.query ?? saved.search ?? saved.q,
+      ...(saved.sort?.sortBy ? { sortBy: saved.sort.sortBy, order: saved.sort.order || 'asc' } : {}),
+    }, options);
+    if (documents.error) throw inputError('Collection query failed', 500);
+    return { documents, tag, parent };
+  }
+
+  fastify.post('/:canvas/collection', {
+    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+  }, async (request, reply) => {
+    try {
+      const { documents, parent } = await collectionDocuments(request);
+      return send(reply, new ResponseObject().success({
+        parent, documents: documents.map(emailListPreview), totalCount: documents.totalCount ?? documents.length,
+      }, 'Collection documents'));
+    } catch (error) { return fail(reply, error, 'Cannot read collection'); }
+  });
+
+  fastify.post('/:canvas/collection/tag', {
+    onRequest: [fastify.authenticate, requireWorkspaceWrite()],
+  }, async (request, reply) => {
+    try {
+      const { ids, action } = request.body || {};
+      if (!Array.isArray(ids) || !ids.length || ids.length > 200 || ids.some(id => !Number.isSafeInteger(id) || id < 1)) throw inputError('Supply 1–200 positive document ids');
+      if (!['add', 'remove'].includes(action)) throw inputError('Use action add or remove');
+      const { documents, tag } = await collectionDocuments(request, ids);
+      if (!tag) throw inputError('Bind a collection tag first');
+      const allowed = new Map(documents.map(doc => [doc.id, doc]));
+      if (!ids.every(id => allowed.has(id))) throw inputError('Selection outside the collection source', 403);
+      // Persist asserted features so the tag editor and membership index agree.
+      const key = normalizeBitmapKey(tag);
+      const updates = [];
+      for (const id of new Set(ids)) {
+        const { schema, schemaVersion, features = [] } = allowed.get(id);
+        const matches = feature => normalizeBitmapKey(feature) === key;
+        if (features.some(matches) === (action === 'add')) continue;
+        updates.push({ id, schema, schemaVersion, features: action === 'add' ? [...features, tag] : features.filter(feature => !matches(feature)) });
+      }
+      if (updates.length) await request.workspace.putMany(updates, { context: null, directory: null });
+      return send(reply, new ResponseObject().success({ ids }, 'Collection tag updated'));
+    } catch (error) { return fail(reply, error, 'Cannot change collection tags'); }
   });
 
   fastify.get('/:canvas', {

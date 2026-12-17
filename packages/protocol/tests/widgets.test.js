@@ -25,3 +25,13 @@ test('problems name the valid types, fields and values', () => {
     assert.deepEqual(widgetProblems('note', []), ['config must be an object']);
     assert.deepEqual(widgetProblems('media-player', { documentIds: [5], documentId: 5, autoplay: true }), []);
 });
+
+test('collections accept relative sources and typed tag filters only', () => {
+    assert.deepEqual(widgetProblems('collection', { folders: ['2026/01'], tag: 'wallpapers', documentType: 'data/mime/image' }), []);
+    for (const folders of [['/private'], ['../private'], ['a/./b'], ['a//b'], ['a\\b']]) {
+        assert.ok(widgetProblems('collection', { folders }).length);
+    }
+    for (const config of [{ documentIds: [1] }, { tag: ' ' }, { documentType: 'tag/foo' }]) {
+        assert.ok(widgetProblems('collection', config).length);
+    }
+});
