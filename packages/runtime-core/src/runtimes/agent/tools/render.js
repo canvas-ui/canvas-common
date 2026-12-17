@@ -1,5 +1,7 @@
 'use strict';
 
+import { displayFilename } from '../../../utils/document-names.js';
+
 /*
  * Rendering helpers for agent canvas tools.
  *
@@ -182,6 +184,7 @@ function formatAddressList(list) {
 
 function fileName(doc) {
     const data = doc?.data || {};
+    if (under(doc?.schema, SCHEMA_ALIASES.file)) return displayFilename(doc) || data.name || '';
     const candidates = [
         doc?.metadata?.filename,
         data.filename,
@@ -207,7 +210,7 @@ const PREVIEW_CHARS = 200;
  * The listing form of a document: what a search result needs to decide
  * whether to read the whole thing. Keys with nothing to say are omitted.
  * @param {Object} doc
- * @returns {{ id:number, schema:string, title?:string, from?:string, date?:string, preview?:string, attachments?:string[] }}
+ * @returns {{ id:number, schema:string, title?:string, filename?:string, from?:string, date?:string, preview?:string, attachments?:string[], fieldsTruncated?:boolean }}
  */
 export function summarizeDocument(doc) {
     if (!doc || typeof doc !== 'object') return doc;
@@ -218,7 +221,7 @@ export function summarizeDocument(doc) {
         if (typeof value !== 'string' && typeof value !== 'number') return undefined;
         const text = String(value).replace(/\s+/g, ' ').trim();
         if (text.length <= limit) return text || undefined;
-        summary.truncated = true;
+        summary.fieldsTruncated = true;
         return text.slice(0, limit) + '…';
     };
     let title; let from; let date; let body;
@@ -229,8 +232,13 @@ export function summarizeDocument(doc) {
         body = data.bodyPreview || data.body || (data.bodyHtml ? htmlToText(data.bodyHtml) : '');
         if (Array.isArray(data.attachments) && data.attachments.length) {
             summary.attachments = data.attachments.slice(0, 5).map(a => bounded(a?.filename, 100)).filter(Boolean);
-            if (data.attachments.length > 5) summary.truncated = true;
+            if (data.attachments.length > summary.attachments.length) summary.fieldsTruncated = true;
         }
+    } else if (under(schema, SCHEMA_ALIASES.file)) {
+        const name = fileName(doc);
+        title = name || data.title;
+        body = data.content || data.description || data.text;
+        if (name) summary.filename = bounded(name, 255);
     } else if (schema === SCHEMA_ALIASES.message) {
         from = data.sender ? formatAddress({ name: data.sender.displayName || data.sender.name || data.sender.username, address: data.sender.email }) || data.sender.id : '';
         date = data.timestamp || data.date;

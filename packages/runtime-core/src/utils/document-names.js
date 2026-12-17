@@ -98,7 +98,7 @@ export function docName(doc) {
  * Same-name collisions (a repeated subject from one sender) are disambiguated
  * by docEntries(), which appends the document id.
  */
-export function emailName(doc) {
+function emailName(doc) {
     const from = emailAddress(doc?.data?.from) || 'unknown';
     const subject = slugify(doc?.data?.title ?? doc?.data?.subject ?? doc?.data?.name) || 'no-subject';
     return `${sanitize(from)}-${subject}.eml`;

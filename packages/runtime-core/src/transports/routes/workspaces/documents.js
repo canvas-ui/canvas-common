@@ -3,7 +3,9 @@
 import ResponseObject from '../../ResponseObject.js';
 import * as arg from '../../mcp/args.js';
 import Ajv from 'ajv';
-import { documentQuerySchema } from '../../document-query-schema.js';
+import { calendarFilters } from '../../document-dates.js';
+import { binaryLimit } from '../../mcp/binary.js';
+import { documentQuerySchema, timezoneSchema, dateHelp } from '../../document-query-schema.js';
 import { parseSpec } from '@augmentd-labs/canvas-synapsd/src/utils/spec.js';
 import { deleteDocumentsInBatches } from '../../../runtimes/workspace/db/bulk-delete.js';
 import { parseDocumentId, parseDocumentIdArray } from '../../../utils/documentId.js';
@@ -15,7 +17,7 @@ import { attachmentDisposition } from '../../lib/content-disposition.js';
 import { sandboxActiveContent } from '../../lib/active-content.js';
 import { zipStream, ZIP_MAX_BYTES } from '../../lib/zip-stream.js';
 import { docEntries, docContentType, resolveDocContent, httpError } from '../../webdav/vfs-shared.js';
-import { docName } from '../../../runtimes/workspace/db/document-names.js';
+import { docName } from '../../../utils/document-names.js';
 import { Readable } from 'node:stream';
 import path from 'node:path';
 import { writeFile } from 'node:fs/promises';
@@ -23,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { normalizeSchemaId } from '../../../runtimes/workspace/db/classifier.js';
 import { PREDICATES, listPredicates } from '@augmentd-labs/canvas-synapsd/src/indexes/edges/predicates.js';
 import Identity from '@augmentd-labs/canvas-synapsd/src/schemas/core/Identity.js';
-import { emailListPreview, resolveEmailBody } from '../../../runtimes/workspace/connectors/imap/content.js';
+import { isEmail, emailListPreview, resolveEmailBody } from '../../../runtimes/workspace/connectors/imap/content.js';
 
 // Human filename for a location URL: basename of the key after scheme://backend/.
 function locationFilename(url) {
@@ -237,6 +239,26 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     const binding = request.resourceToken;
     return binding?.type === 'agent' && binding.basePath && binding.basePath !== '/'
       ? { scope: { context: workspace.getContextTreeSelector(binding.basePath) } } : {};
+  }
+
+  async function withAttachmentIds(workspace, request, document) {
+    if (!isEmail(document) || !document.data?.attachments?.length) return document;
+    // Match only visible includes targets. A file can be attached under
+    // different names across messages, and inline parts need no file ID.
+    const files = await workspace.list({
+      rel: { p: 'includes', of: document.id }, features: ['data/schema/file'], limit: 0, parse: false,
+    }, readOptions(workspace, request));
+    if (files.error) throw new Error(files.error);
+    const ids = new Map();
+    for (const file of files) {
+      for (const checksum of file.checksumArray || []) ids.set(checksum, file.id);
+    }
+    const attachments = document.data.attachments.map(item => {
+      const id = ids.get(item.checksum);
+      return id && !item.isInline ? { ...item, documentId: id } : item;
+    });
+    const json = document.toJSON?.() || document;
+    return { ...json, data: { ...json.data, attachments } };
   }
 
   // Authorize every explicitly addressed document before any batch mutation.
@@ -626,13 +648,13 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         allOf: { description: 'Feature keys a document must have all of, e.g. data/schema/note, tag/finance, data/mime/application/pdf.' },
         anyOf: { description: 'Feature keys of which a document must have at least one.' },
         noneOf: { description: 'Feature keys a document must not have.' },
-        filters: { description: 'Timeline filters, e.g. t:content:2026-10-01..2026-10-31 or t:crud:updated:thisWeek.' },
+        filters: { description: 'Timeline filters, e.g. t:content:2026-10-01..2026-10-31 or t:crud:updated:thisWeek. ' + dateHelp },
         scope: { description: 'workspace ignores path and covers every document in the workspace. Default path.' },
         sortBy: { description: 'Timeline to sort a listing by, e.g. content, crud:created, crud:updated. Text search results stay ranked by relevance.' },
         limit: { description: 'Page size 1–100, default 25. With idsOnly, 0 returns all IDs.' },
         idsOnly: { description: 'Return document ids instead of full documents.' },
       },
-      only: ['context', 'treeNameOrTreeId', 'treeType', 'q', 'match', 'allOf', 'anyOf', 'noneOf', 'filters', 'scope', 'sortBy', 'order', 'limit', 'offset', 'idsOnly'],
+      only: ['context', 'treeNameOrTreeId', 'treeType', 'q', 'match', 'allOf', 'anyOf', 'noneOf', 'filters', 'timezone', 'scope', 'sortBy', 'order', 'limit', 'offset', 'idsOnly'],
     } },
     schema: {
       params: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
@@ -640,6 +662,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         type: 'object',
         properties: {
           ...documentQueryProps,
+          timezone: timezoneSchema,
         },
       },
     },
@@ -648,6 +671,11 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       const workspace = await getWorkspaceInstance(request, reply);
       if (!workspace) return reply;
 
+      try {
+        request.query.filters = request.query.filters.map(calendarFilters(request.query.timezone));
+      } catch (error) {
+        return reply.code(400).send(new ResponseObject().badRequest(error.message).getResponse());
+      }
       const selection = await resolveDocumentSelection(workspace, request.query, reply);
       if (!selection) return reply;
       const { documents, isSearch } = selection;
@@ -710,7 +738,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'document_find', prepare: prepareListing, summarize: true,
-      description: 'Find documents with a structured query. Supply workspace and put filters at the top level, e.g. {"workspace":"work","context":"/Projects","features":["data/schema/task"],"idsOnly":true}. Combine query, context, directory or paths with features, timeline filters, relations (rel) and ids. Workspace alone selects all accessible documents. Set countOnly for a count or idsOnly for ids without loading documents. Summaries default to 25 hits (max 100). Use nextOffset as offset and document_get for details. For one path use document_list.',
+      description: 'Find documents with a structured query. Supply workspace and put filters at the top level, e.g. {"workspace":"work","context":"/Projects","features":["data/schema/task"],"idsOnly":true}. Combine query, context, directory or paths with features, timeline filters, relations (rel) and ids. Workspace alone selects all accessible documents. Set countOnly for a count or idsOnly for ids without loading documents. Summaries default to 25 hits (max 100). Use nextOffset as offset and document_get for details. Use attachmentEmailDate to find files by parent email date. hasMore indicates another page. fieldsTruncated marks shortened summaries on the page and individual hits. For one path use document_list.',
       args: {
         ...arg.workspace,
         limit: { description: 'Summary page size 1–100, default 25. With idsOnly, 0 returns all IDs.' },
@@ -728,10 +756,16 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     try {
       const workspace = await getWorkspaceInstance(request, reply);
       if (!workspace) return reply;
-      const { lines: rawLines, op, ...rawSpec } = request.body;
+      const { lines: rawLines, op, timezone, attachmentEmailDate, ...rawSpec } = request.body;
       const unknownTree = [rawSpec, ...(rawLines || [])].map(part => resolvePathSelectors(workspace, part)).find(Boolean);
       if (unknownTree) return reply.code(400).send(new ResponseObject().badRequest(unknownTree).getResponse());
+      let parentFilter;
       try {
+        const normalize = calendarFilters(timezone);
+        for (const part of [rawSpec, ...(rawLines || [])]) {
+          if (part.filters) part.filters = part.filters.map(normalize);
+        }
+        if (attachmentEmailDate) parentFilter = normalize('t:content:' + attachmentEmailDate);
         parseSpec(rawSpec);
         for (const line of rawLines || []) parseSpec(line);
       } catch (error) {
@@ -739,9 +773,18 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       }
       const spec = await applyInlineRelations(workspace, rawSpec);
       const lines = rawLines ? await Promise.all(rawLines.map((line) => applyInlineRelations(workspace, line))) : rawLines;
-      const binding = request.resourceToken;
-      const scope = binding?.type === 'agent' && binding.basePath && binding.basePath !== '/'
-        ? { context: workspace.getContextTreeSelector(binding.basePath) } : undefined;
+      const { scope } = readOptions(workspace, request);
+      if (parentFilter) {
+        const parents = await workspace.list({
+          features: ['data/schema/message/email'], filters: [parentFilter], idsOnly: true, limit: 0,
+        }, { scope });
+        if (parents.error) throw new Error(parents.error);
+        if (!parents.length) spec.ids = [];
+        else {
+          const rel = spec.rel ?? spec.options?.rel ?? [];
+          spec.rel = [...[rel].flat(), { p: 'includes', of: [...parents], op: 'allOf' }];
+        }
+      }
       const documents = lines
         ? await workspace.searchCompound(lines, spec, { op, scope })
         : spec.query !== undefined ? await workspace.search(spec, { scope }) : await workspace.list(spec, { scope });
@@ -1067,7 +1110,8 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         return reply.code(responseObject.statusCode).send(responseObject.getResponse());
       }
 
-      const responseObject = new ResponseObject().found(document, 'Document retrieved successfully');
+      const result = await withAttachmentIds(workspace, request, document);
+      const responseObject = new ResponseObject().found(result, 'Document retrieved successfully');
       return reply.code(responseObject.statusCode).send(responseObject.getResponse());
     } catch (error) {
       fastify.log.error(error);
@@ -1698,7 +1742,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'document_get',
-      description: 'Read one document by id: schema, data, features, metadata and storage locations. Notes, links, tasks, contacts and other structured documents carry their whole content in data, so this is how you read them. For the bytes of a stored file or the body of an e-mail use document_content_get.',
+      description: 'Read one document by id including documentId on linked email attachments: schema, data, features, metadata and storage locations. Notes, links, tasks, contacts and other structured documents carry their whole content in data, so this is how you read them. For the bytes of a stored file or the body of an e-mail use document_content_get.',
       args: { ...arg.workspace, ...arg.document },
       only: [],
     } },
@@ -1725,7 +1769,8 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         return reply.code(responseObject.statusCode).send(responseObject.getResponse());
       }
 
-      const responseObject = new ResponseObject().found(document, 'Document retrieved successfully');
+      const result = await withAttachmentIds(workspace, request, document);
+      const responseObject = new ResponseObject().found(result, 'Document retrieved successfully');
       return reply.code(responseObject.statusCode).send(responseObject.getResponse());
     } catch (error) {
       fastify.log.error(error);
@@ -1792,7 +1837,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [authenticateContent],
     config: { mcp: {
       name: 'document_content_get',
-      description: 'Read the stored bytes of a file document, or the parsed body of an e-mail with format "email". Text comes back as body. Binary files up to 10 MiB before encoding come back as image content for PNG, JPEG, GIF and WebP or as base64 in bodyBase64 for other types. Larger binary files return their size and a download URL. Only documents with a storage location have content; notes, links and tasks answer 404 here and are read with document_get.',
+      description: `Read the stored bytes of a file document, or the parsed body of an e-mail with format "email". Text comes back as body. Binary files up to ${binaryLimit} before encoding come back as image content for PNG, JPEG, GIF and WebP or as base64 in bodyBase64 for other types. Larger binary files return their size and a download URL. Only documents with a storage location have content; notes, links and tasks answer 404 here and are read with document_get.`,
       args: {
         ...arg.workspace, ...arg.document,
         url: { description: 'Read one attachment or one stored copy instead of the primary content: a url from the document\'s data.attachments or locations.' },
@@ -2418,7 +2463,8 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         return reply.code(responseObject.statusCode).send(responseObject.getResponse());
       }
 
-      const responseObject = new ResponseObject().found(document, 'Document retrieved successfully');
+      const result = await withAttachmentIds(workspace, request, document);
+      const responseObject = new ResponseObject().found(result, 'Document retrieved successfully');
       return reply.code(responseObject.statusCode).send(responseObject.getResponse());
     } catch (error) {
       fastify.log.error(error);

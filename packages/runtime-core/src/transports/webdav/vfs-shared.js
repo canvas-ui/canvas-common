@@ -2,7 +2,7 @@
 
 import path from 'path';
 import { createHash } from 'crypto';
-import { NOTE_SCHEMA, TODO_SCHEMA, TAB_SCHEMA, FILE_SCHEMA, EMAIL_SCHEMA, LINK_SCHEMA, NOTE_EXT, docName } from '../../runtimes/workspace/db/document-names.js';
+import { NOTE_SCHEMA, TODO_SCHEMA, TAB_SCHEMA, FILE_SCHEMA, EMAIL_SCHEMA, LINK_SCHEMA, NOTE_EXT, docName } from '../../utils/document-names.js';
 
 
 /**

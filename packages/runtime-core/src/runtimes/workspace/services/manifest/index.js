@@ -9,7 +9,7 @@ import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { availableLocations } from '@augmentd-labs/canvas-synapsd/src/utils/document-locations.js';
 import { classifyDocument } from '../../db/classifier.js';
-import { docName } from '../../db/document-names.js';
+import { docName } from '../../../../utils/document-names.js';
 import { DATA_BLOB_BACKEND } from '../../storage/index/contracts.js';
 
 /**

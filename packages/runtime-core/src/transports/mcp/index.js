@@ -1,3 +1,4 @@
+import { binaryLimit, binaryMaxBytes } from './binary.js';
 import { summarizeDocument } from '../../runtimes/agent/tools/render.js';
 import { toolSchemas } from './schema.js';
 import { buildTool, toolRequest } from './tools.js';
@@ -10,7 +11,6 @@ export const mcpResource = request => `${publicBaseUrl(request)}${endpoint}`;
 export const mcpResourceMetadataUrl = request => `${publicBaseUrl(request)}/.well-known/oauth-protected-resource${endpoint}`;
 const prefix = '/rest/v2';
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-const BINARY_MAX_BYTES = 10 * 1024 * 1024;
 const passHeaders = ['content-type', 'accept', 'range', 'if-match', 'if-none-match', 'upload-offset', 'x-canvas-mtime'];
 const pattern = url => new RegExp(`^${url.split(/(:\w+|\*)/).map(part => part === '*' ? '.*' : part.startsWith(':') ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')}/?$`);
 
@@ -61,7 +61,7 @@ const apiTools = [
     },
     {
         name: 'api_request',
-        description: 'Call a REST route from api_route_list with your token. Prefer a named tool when one exists. Returns the REST HTTP statusCode, headers and body. Binary answers up to 10 MiB before base64 encoding come back as image content (PNG, JPEG, GIF, WebP) or bodyBase64. Larger answers include a download URL.',
+        description: `Call a REST route from api_route_list with your token. Prefer a named tool when one exists. Returns the REST HTTP statusCode, headers and body. Binary answers up to ${binaryLimit} before base64 encoding come back as image content (PNG, JPEG, GIF, WebP) or bodyBase64. Larger answers include a download URL.`,
         inputSchema: { type: 'object', additionalProperties: false, required: ['method', 'path'], properties: {
             method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] },
             path: { type: 'string', description: 'Path as listed by api_route_list with its :parameters filled in and URL-encoded, e.g. /workspaces/universe/pins.' },
@@ -157,8 +157,8 @@ export function installMcp(app) {
         const mimeType = type.split(';')[0].trim().toLowerCase();
         const bytes = response.rawPayload;
         const meta = { statusCode: response.statusCode, contentType: type, size: bytes.length };
-        if (bytes.length > BINARY_MAX_BYTES) {
-            return { isError: true, content: [{ type: 'text', text: `The response is ${bytes.length} bytes of ${mimeType}, over the 10 MiB tool result limit. Download it with your bearer token from ${baseUrl}${request.url}` }] };
+        if (bytes.length > binaryMaxBytes) {
+            return { isError: true, content: [{ type: 'text', text: `The response is ${bytes.length} bytes of ${mimeType}, over the ${binaryLimit} tool result limit. Download it with your bearer token from ${baseUrl}${request.url}` }] };
         }
         if (response.statusCode < 400 && IMAGE_TYPES.has(mimeType)) {
             return { structuredContent: meta, isError: false, content: [{ type: 'text', text: JSON.stringify(meta) }, { type: 'image', data: bytes.toString('base64'), mimeType }] };
@@ -202,7 +202,8 @@ export function installMcp(app) {
                     const offset = options.offset ?? ((options.page ?? 1) - 1) * options.limit;
                     const end = offset + page.payload.length;
                     page.nextOffset = end > offset && end < page.totalCount ? end : null;
-                    page.truncated = page.payload.some(hit => hit?.truncated === true);
+                    page.hasMore = page.nextOffset !== null;
+                    page.fieldsTruncated = page.payload.some(hit => hit?.fieldsTruncated === true);
                 }
             }
             return structured(payload, response.statusCode >= 400);
@@ -241,6 +242,7 @@ export function installMcp(app) {
         instance.post(endpoint, async (request, reply) => {
             const failure = validateRequest(request.body, request.headers);
             if (failure) return reply.code(failure.status).send(failure.body);
+            reply.header('Cache-Control', 'private, no-store');
             const response = await dispatch(request.body, request.headers.authorization, publicBaseUrl(request));
             return reply.code(response.error?.code === -32601 ? 404 : response.error ? 400 : 200).send(response);
         });

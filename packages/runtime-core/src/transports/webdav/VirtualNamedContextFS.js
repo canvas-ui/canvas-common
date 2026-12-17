@@ -6,7 +6,7 @@ import {
     findDocumentByName, httpError, inferDocFromFile, LIST_BUDGET, norm,
     renamedRecord, resolveDocContent,
 } from './vfs-shared.js';
-import { docName } from '../../runtimes/workspace/db/document-names.js';
+import { docName } from '../../utils/document-names.js';
 import { createLogger } from '../../utils/log.js';
 
 const logger = createLogger('webdav');
