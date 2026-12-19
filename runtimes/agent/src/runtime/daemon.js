@@ -36,7 +36,7 @@ export async function runRuntime({ kind, createHost, exportsFor, script, version
       const userToken = flags['token-file'] ? fs.readFileSync(flags['token-file'], 'utf8').trim() : process.env.CANVAS_PAIRING_TOKEN;
       if (!userToken) throw new Error('Pairing requires --token-file or CANVAS_PAIRING_TOKEN');
       const pair = await EdgeClient.pair({ serverUrl: serverUrl.href, userToken, name: host.config.name, type: 'edge', deviceId: host.config.instanceId });
-      host.config.remotes = [{ url: serverUrl.href.replace(/\/$/, ''), token: pair.token, deviceId: pair.deviceId, hub: pair.hub }];
+      host.config.remotes = [{ url: serverUrl.href.replace(/\/$/, ''), token: pair.token, deviceId: pair.deviceId, tls: pair.tls, hub: pair.hub }];
       host.save();
     }
     delete process.env.CANVAS_PAIRING_TOKEN;

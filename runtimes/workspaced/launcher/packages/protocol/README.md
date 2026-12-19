@@ -11,6 +11,15 @@ is the human-readable reference it was authored from. The server's
 `src/transports/api-contract.js` is unrelated fastify plumbing and deliberately
 not part of this contract.
 
+## Widget catalog
+
+`WIDGETS` lists every widget type a canvas can hold: title, description, size
+on the 12-column grid and a JSON Schema for its `config`. The server validates
+canvas writes with `widgetProblems(type, config)` and returns the catalog to
+agents; a client registers one renderer per type and takes sizes and default
+config (`defaultWidgetConfig`) from here. A new widget type is one entry here
+plus a renderer in each client.
+
 ## Coverage rule
 
 `routes.js` covers what shipped consumers actually call (currently: the cli via

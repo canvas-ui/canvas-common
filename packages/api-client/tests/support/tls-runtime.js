@@ -1,3 +1,4 @@
+import EdgeClient from '../../src/EdgeClient.js';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,6 +26,8 @@ const client = new CanvasApiClient({baseUrl:url,fetch:transport.fetch});
 try {
     const login = await client.auth.login({email:'test@example.com',password:'test'});
     assert.equal(login.token,'canvas-test-token');
+    const pairing = await EdgeClient.pair({ serverUrl: url, userToken: login.token, name: 'workspace', tls: files });
+    assert.deepEqual(pairing.tls, files);
     const reply = await client.get('/ping',{headers:{Authorization:`Bearer ${login.token}`}});
     assert.match(reply.cn,/CN=Canvas client/); assert.equal(reply.token,'Bearer canvas-test-token');
     const redirected = await transport.fetch(`${url}/redirect`); assert.equal(redirected.status,200);

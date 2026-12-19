@@ -65,7 +65,8 @@ export default class EdgeClient {
    * runtime pins to verify what this hub forwards.
    */
     static async pair({ serverUrl, userToken, name, type = 'edge', tls, ...deviceInfo }) {
-        const transport = createTlsTransport(serverUrl, resolveTls(tls));
+        const identity = resolveTls(tls);
+        const transport = createTlsTransport(serverUrl, identity);
         try {
             const res = await transport.fetch(`${serverUrl.replace(/\/+$/, '')}/rest/v2/auth/devices/register`, {
                 method: 'POST',
@@ -74,9 +75,10 @@ export default class EdgeClient {
             });
             const json = await res.json().catch(() => null);
             if (!res.ok || !json?.payload?.token) {
-                throw new Error(`Edge pairing failed: ${json?.message || res.statusText}`);
+                const hint = res.status === 403 && !identity ? ' Check the remote client certificate with canvas remote <remote> tls show.' : '';
+                throw new Error(`Edge pairing failed (HTTP ${res.status}): ${json?.message || res.statusText}.${hint}`);
             }
-            return { token: json.payload.token, deviceId: json.payload.deviceId || json.payload.id, hub: json.payload.hub || null };
+            return { ...(identity && { tls: identity }), token: json.payload.token, deviceId: json.payload.deviceId || json.payload.id, hub: json.payload.hub || null };
         } finally { await transport.dispose(); }
     }
 
