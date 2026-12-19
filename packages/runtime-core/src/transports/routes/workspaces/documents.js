@@ -11,7 +11,7 @@ import { deleteDocumentsInBatches } from '../../../runtimes/workspace/db/bulk-de
 import { parseDocumentId, parseDocumentIdArray } from '../../../utils/documentId.js';
 import { parseDocumentIdQuery } from '../../lib/document-id-query.js';
 import { stripDeviceFeatureTags } from '../../../utils/device-features.js';
-import { parseByteRange } from '../../lib/http-range.js';
+import { parseByteRange, storedSize } from '../../lib/http-range.js';
 import { resolveContentType } from '../../lib/mime.js';
 import { attachmentDisposition } from '../../lib/content-disposition.js';
 import { sandboxActiveContent } from '../../lib/active-content.js';
@@ -1883,7 +1883,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
 
       // Attachment bytes carry their own contentType/size/filename — the doc's
       // metadata describes the primary content (e.g. the raw .eml), not them.
-      const size = attachment ? attachment.size : doc.metadata?.size;
+      const size = attachment ? attachment.size : storedSize(doc);
       const total = Number.isFinite(size) ? Number(size) : null;
 
       // Range only for whole-document bytes with a known size; attachments are

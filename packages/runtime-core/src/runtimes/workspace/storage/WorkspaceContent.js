@@ -1,12 +1,16 @@
+import ReadCache from './ReadCache.js';
 import { Readable } from 'node:stream';
 import GitRepositories, { parseGitLocation } from '../services/git/GitRepositories.js';
 
 import { documentContentLocations } from '../db/content-locations.js';
 
 export default class WorkspaceContent {
+    #cache;
     #workspace;
     #runtime;
     constructor(workspace, runtime) { this.#workspace = workspace; this.#runtime = runtime; }
+
+    setReadCacheBudget(bytes) { this.#cache?.setBudget(bytes); }
 
     /**
      * Resolve a document's content by streaming/reading the first reachable
@@ -18,6 +22,10 @@ export default class WorkspaceContent {
     async resolveDocument(doc, options = {}) {
         if (!this.#runtime.state.storedIndex?.isRunning) await this.#runtime.integrations.startStoredIndex();
         const candidates = await documentContentLocations(doc, { url: options.url, getByChecksumString: this.#workspace.getByChecksumString.bind(this.#workspace) });
+        const index = this.#runtime.state.storedIndex;
+        const sha = !options.url && doc.checksumArray?.find(value => /^sha256\/[a-f0-9]{64}$/.test(value))?.slice(7);
+        const remote = new Set(candidates.filter(loc => loc.url && index.cacheableRemote(loc.url)).map(loc => loc.url));
+        candidates.sort((a, b) => Number(remote.has(a.url)) - Number(remote.has(b.url)));
         let lastError = null;
         for (const loc of candidates) {
             if (!loc?.url) continue;
@@ -31,7 +39,12 @@ export default class WorkspaceContent {
                         : await repositories.read(source.repo, source.branch, source.file);
                     return { ...(options.stream ? { stream: Readable.from(buffer) } : { buffer }), url: loc.url };
                 }
-                const res = await this.#runtime.state.storedIndex.resolve(loc.url, options);
+                const fetch = () => index.resolve(loc.url, options);
+                let res;
+                if (sha && remote.has(loc.url)) {
+                    this.#cache ??= new ReadCache(this.#workspace.cachePath, this.#runtime.config.readCacheBytes);
+                    res = await this.#cache.resolve(loc.url, sha, doc.metadata?.size ?? loc.metadata?.size, options, fetch);
+                } else res = await fetch();
                 const data = res?.data;
                 if (data != null) return { ...(options.stream ? { stream: data } : { buffer: data }), url: loc.url, ranged: !!res.ranged };
             } catch (err) {

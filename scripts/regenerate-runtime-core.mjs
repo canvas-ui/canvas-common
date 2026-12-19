@@ -50,7 +50,8 @@ const visit = relative => {
   }
 };
 visit('runtimes/workspace/runtime/host.js');
-// Dotfile seeds are read from disk, including scripts that are not module imports.
+// The workspace reads the recovery kit and dotfile seeds from disk.
+for (const name of ['RECOVERY.md', 'restore.mjs']) visit('runtimes/workspace/services/manifest/' + name);
 const assets = 'runtimes/workspace/services/dotfile/files';
 const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]);
 for (const file of walk(path.join(source, assets))) files.add(path.relative(source, file));

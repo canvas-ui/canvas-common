@@ -1,5 +1,6 @@
 'use strict';
 
+import { storedSize } from '../lib/http-range.js';
 import path from 'path';
 import { createHash } from 'crypto';
 import { NOTE_SCHEMA, TODO_SCHEMA, TAB_SCHEMA, FILE_SCHEMA, EMAIL_SCHEMA, LINK_SCHEMA, NOTE_EXT, docName } from '../../utils/document-names.js';
@@ -260,19 +261,6 @@ export async function findDocumentByName(fetchPage, filename, reserved = [], loc
 }
 
 // ── Document → file mapping (shared by all virtual FS impls) ────────────────
-
-/**
- * The size of the bytes this document stores, where anything records it: the
- * document's own metadata first, then any location that measured what it holds
- * (IMAP records the raw message size on the location, not on the document).
- * Null when nothing knows.
- */
-function storedSize(doc) {
-    if (Number.isFinite(doc?.metadata?.size)) { return doc.metadata.size; }
-    const sized = (Array.isArray(doc?.locations) ? doc.locations : [])
-        .find((location) => Number.isFinite(location?.metadata?.size));
-    return sized ? sized.metadata.size : null;
-}
 
 /**
  * Size of a doc as a file: its stored byte size when known, else the length of

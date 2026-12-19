@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import { createReadStream } from 'fs';
 import { parseLocationUrl } from '@augmentd-labs/canvas-synapsd/src/utils/path-helpers.js';
-import { DATA_BLOB_BACKEND } from './contracts.js';
+import { DATA_BLOB_BACKEND, HOME_STORED_BACKEND } from './contracts.js';
 
 const BACKFILL_BATCH = 20;
 
@@ -167,6 +167,16 @@ export default class Content {
      * @param {{stream?: boolean}} [options]
      * @returns {Promise<Buffer|ReadStream|null>}
      */
+    cacheableRemote(url) {
+        const parsed = parseLocationUrl(url);
+        if (!parsed) return false;
+        const name = parsed.scheme === 'stored' ? parsed.backend
+            : parsed.scheme === 'file' ? this.#runtime.backends.resolveLocalDevicePath(parsed.backend, parsed.key)?.backendName : null;
+        if (!name || name === HOME_STORED_BACKEND || name === DATA_BLOB_BACKEND) return false;
+        const backend = this.#runtime.state.stored?.getBackend(name);
+        return backend?.remote === true && this.#runtime.state.dataBackends[name]?.readCache !== false;
+    }
+
     // Returns `{ data, ranged }`: `data` is a Buffer (non-stream), a Readable
     // (stream), or null on a miss; `ranged` is true only when a requested byte
     // window (`options.range = { start, end }`, inclusive end) was actually

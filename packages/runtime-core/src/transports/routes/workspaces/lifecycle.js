@@ -11,6 +11,22 @@ import { requireWorkspaceRead, requireWorkspaceWrite, requireWorkspaceAdmin } fr
  * @param {Object} options - Plugin options
  */
 export default async function workspaceLifecycleRoutes(fastify, _options) {
+  fastify.get('/cache/reads', {
+    onRequest: [fastify.authenticate, requireWorkspaceAdmin()],
+  }, async request => new ResponseObject().found(request.workspace.readCacheSettings, 'Remote read cache').getResponse());
+
+  fastify.patch('/cache/reads', {
+    onRequest: [fastify.authenticate, requireWorkspaceAdmin()],
+  }, async (request, reply) => {
+    try {
+      const result = await request.workspace.updateReadCache(request.body);
+      return new ResponseObject().success(result, 'Remote read cache updated').getResponse();
+    } catch (error) {
+      if (error.statusCode) return reply.code(error.statusCode).send(workspaceErrorResponse(error));
+      throw error;
+    }
+  });
+
   fastify.get('/cache/maintenance', {
     onRequest: [fastify.authenticate, requireWorkspaceAdmin()],
   }, async (request, reply) => {

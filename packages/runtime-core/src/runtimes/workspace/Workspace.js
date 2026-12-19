@@ -508,6 +508,8 @@ class Workspace extends EventEmitter {
     get config() { return this.#runtime.config.config; }
     get acl() { return this.#runtime.config.acl; }
     get publicCanvasShares() { return this.#runtime.config.publicCanvasShares; }
+    get readCacheSettings() { return this.#runtime.config.readCacheSettings; }
+    updateReadCache(patch) { return this.#runtime.operations.run('config.updateReadCache', () => this.#runtime.config.updateReadCache(patch)); }
     get dataBackends() { return this.#runtime.config.dataBackends; }
     get primaryStore() { return this.#runtime.config.primaryStore; }
     get casStores() { return this.#runtime.config.casStores; }

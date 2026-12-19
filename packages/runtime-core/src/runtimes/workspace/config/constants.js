@@ -157,12 +157,13 @@ const WORKSPACE_STORAGE_BACKENDS = {
 };
 
 // services.stored default — stored is STORAGE ONLY: its metadata index
-// (`root`), its in-workspace working store (`cache`: thumbnails + future S3
+// (`root`), its in-workspace working store (`cache`: thumbnails + remote
 // pull-through + the stored.syncd staging area), sync policies, and the data
 // backends map. Not a feature toggle; always on.
 const WORKSPACE_STORED_DEFAULT = {
     root: '{WORKSPACE_ROOT}/db/stored',
     cache: '{WORKSPACE_ROOT}/cache',
+    readCacheBytes: 4 * 1024 ** 3,
     sync: { policies: [] },
     backends: { ...WORKSPACE_STORAGE_BACKENDS },
 };

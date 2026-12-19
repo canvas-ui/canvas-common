@@ -373,6 +373,7 @@ export class WorkspaceStoredIndex {
     locationKeys(...args) { return this.#runtime.projection.locationKeys(...args); }
     documentAt(...args) { return this.#runtime.projection.documentAt(...args); }
     gcOrphanedDocuments(...args) { return this.#runtime.projection.gcOrphanedDocuments(...args); }
+    cacheableRemote(url) { return this.#runtime.content.cacheableRemote(url); }
     resolve(...args) { return this.#runtime.content.resolve(...args); }
     static THUMBNAIL_SIZES = [128, 256, 512, 1024, 2048];
     getThumbnail(...args) { return this.#runtime.thumbnails.getThumbnail(...args); }

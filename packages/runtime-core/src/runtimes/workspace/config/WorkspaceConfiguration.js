@@ -289,7 +289,45 @@ export default class WorkspaceConfiguration {
         return this.#backendRoot('workspace:data', 'data');
     }
 
-    /** stored's in-workspace working store (thumbnails, staging) — NOT a backend. */
+    get readCacheBytes() { return this.#storedConfig().readCacheBytes; }
+
+    get readCacheSettings() {
+        const { readCacheBytes, backends } = this.#storedConfig();
+        const remote = Object.entries(backends).filter(([address, config]) =>
+            address !== 'workspace:home' && address !== 'workspace:data' &&
+            (config.remote === true || ['s3', 'gdrive', 'share'].includes(config.driver)));
+        return { readCacheBytes, backends: remote.map(([address, config]) => ({
+            address, label: config.label || address, readCache: config.readCache !== false,
+        })) };
+    }
+
+    async updateReadCache(patch) {
+        const invalid = message => { throw Object.assign(new Error(message), { statusCode: 400 }); };
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length ||
+            Object.keys(patch).some(key => !['readCacheBytes', 'backend', 'readCache'].includes(key))) {
+            invalid('Use readCacheBytes or backend with readCache');
+        }
+        const { backend, readCache, readCacheBytes } = patch;
+        if ('readCacheBytes' in patch && (!Number.isSafeInteger(readCacheBytes) || readCacheBytes < 0)) {
+            invalid('readCacheBytes must be a non-negative integer in bytes');
+        }
+        if ('backend' in patch || 'readCache' in patch) {
+            if (typeof readCache !== 'boolean' || !this.readCacheSettings.backends.some(b => b.address === backend)) {
+                invalid('Specify a remote backend address and a boolean readCache');
+            }
+        }
+        if ('readCacheBytes' in patch) {
+            const services = this.#runtime.state.configStore.get('services') || {};
+            this.#runtime.state.configStore.set('services', this.#runtime.state.crypto.protect({
+                ...services, stored: { ...this.#storedConfig(), readCacheBytes },
+            }));
+            this.#runtime.content.setReadCacheBudget(readCacheBytes);
+        }
+        if (backend) await this.setDataBackendConfig(backend, { readCache });
+        return this.readCacheSettings;
+    }
+
+    /** Working storage for thumbnails, pending writes and disposable reads. */
     get cachePath() {
         return this.#resolveWorkspacePath(this.#storedConfig().cache) ?? this.#resolveDir('cache');
     }

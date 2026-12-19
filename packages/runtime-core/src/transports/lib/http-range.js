@@ -34,3 +34,16 @@ export function parseByteRange(rangeHeader, total) {
   }
   return { start, end };
 }
+
+/**
+ * The size of the bytes this document stores, where anything records it: the
+ * document's own metadata first, then any location that measured what it holds
+ * (IMAP records the raw message size on the location, not on the document).
+ * Null when nothing knows.
+ */
+export function storedSize(doc) {
+    if (Number.isFinite(doc?.metadata?.size)) { return doc.metadata.size; }
+    const sized = (Array.isArray(doc?.locations) ? doc.locations : [])
+        .find((location) => Number.isFinite(location?.metadata?.size));
+    return sized ? sized.metadata.size : null;
+}

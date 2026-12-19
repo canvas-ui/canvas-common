@@ -11,6 +11,9 @@ fs.writeFileSync(path.join(root, 'existing.txt'), 'Keep this file');
 const host = await main({ argv: [root, '--foreground', '--no-web'],
     createHost: async options => (await import('../packages/runtime-core/src/runtimes/workspace/runtime/host.js')).createWorkspaceHost(options) });
 try {
+    for (const name of ['README.md', 'restore.mjs']) {
+        assert.ok(fs.statSync(path.join(root, '.workspace/data/manifest', name)).size > 0, name);
+    }
     const { url } = JSON.parse(fs.readFileSync(path.join(root, '.workspace/endpoint.json')));
     const headers = { Authorization: `Bearer ${host.config.token}` };
     const response = await fetch(`${url}/rest/v2/workspaces/${host.workspaceId}/trees`, { headers });
