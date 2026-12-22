@@ -104,10 +104,15 @@ function systemArgs(network = false) {
 // different directory between validation and bubblewrap startup.
 function launch(args, options, configure) {
     const stdio = [...options.stdio];
-    const mount = (dir, readOnly = false) => {
-        const fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    const mount = (dir, readOnly = false, fileTarget) => {
+        const fd = fs.openSync(dir, fs.constants.O_RDONLY | (fileTarget ? 0 : fs.constants.O_DIRECTORY) | fs.constants.O_NOFOLLOW);
         const index = stdio.push(fd) - 1;
         if (fs.readlinkSync('/proc/self/fd/' + fd) !== dir) throw new Error('Unsafe sandbox mount: ' + dir);
+        if (fileTarget) {
+            if (!fs.fstatSync(fd).isFile()) throw new Error('Expected a regular file: ' + dir);
+            args.push('--ro-bind-data', String(index), fileTarget);
+            return;
+        }
         args.push(readOnly ? '--ro-bind-fd' : '--bind-fd', String(index), dir);
     };
     try {
@@ -146,6 +151,8 @@ export function spawnConfined(workspace, { command, args, runner = false }, opti
     });
 }
 
+export const videoToolPath = path.resolve(path.dirname(PACKAGE_JSON), 'runtimes/yt-dlp');
+
 export function spawnDownloadTool(command, args, cwd) {
     if (!['yt-dlp', 'wget', 'ffmpeg'].includes(command)) throw new Error('Unknown download tool');
     const wrapped = systemArgs(true);
@@ -154,7 +161,10 @@ export function spawnDownloadTool(command, args, cwd) {
         env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8' },
     }, mount => {
         if (cwd) mount(cwd);
-        wrapped.push('--chdir', cwd || '/tmp', '--', command, ...args);
+        const bundled = command === 'yt-dlp' && exists(videoToolPath);
+        if (bundled) mount(videoToolPath, true, '/canvas/yt-dlp');
+        const executable = bundled ? ['python3', '-I', '/canvas/yt-dlp'] : [command];
+        wrapped.push('--chdir', cwd || '/tmp', '--', ...executable, ...args);
     });
 }
 

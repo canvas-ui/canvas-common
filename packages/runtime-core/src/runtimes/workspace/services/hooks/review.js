@@ -1,11 +1,13 @@
 import { previewDraft } from './backfill.js';
+import { VIDEO_TOOL_OPTIONS } from '../fetchers/drivers/video/index.js';
 import { assertSandbox, spawnDownloadTool } from './sandbox/confinement.js';
 
 // Check fixed executables in the actual download sandbox, without exposing
 // any workspace directory, opening the submitted URL or running user code.
 async function available(tool) {
     try {
-        const child = spawnDownloadTool(tool, [tool === 'ffmpeg' ? '-version' : '--version']);
+        const args = tool === 'yt-dlp' ? [...VIDEO_TOOL_OPTIONS, '--version'] : [tool === 'ffmpeg' ? '-version' : '--version'];
+        const child = spawnDownloadTool(tool, args);
         child.stdout.resume();
         child.stderr.resume();
         return await new Promise(resolve => {

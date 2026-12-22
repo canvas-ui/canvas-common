@@ -10,6 +10,7 @@ import { hostOf, hostMatches, listFiles, runTool } from '../../lib.js';
  */
 
 const VIDEO_HOSTS = ['youtube.com', 'youtu.be', 'vimeo.com', 'tiktok.com', 'twitch.tv', 'dailymotion.com', 'rumble.com', 'odysee.com'];
+export const VIDEO_TOOL_OPTIONS = ['--ignore-config', '--js-runtimes', 'node', '--no-remote-components'];
 
 function isVideoUrl(url) {
     const host = hostOf(url);
@@ -35,10 +36,15 @@ class VideoFetcher extends BaseFetcher {
 
     static matches(url) { return isVideoUrl(url); }
 
+    static resolveUrl(url) {
+        const id = youtubeVideoId(url);
+        return id ? 'https://www.youtube.com/watch?v=' + id : url;
+    }
+
     static async fetch(url, { workDir, timeoutMs, logger, action }) {
         const format = action?.format;
         const args = [
-            '--ignore-config', '--no-playlist', '--no-progress', '--restrict-filenames', '--no-part', '--no-mtime',
+            ...VIDEO_TOOL_OPTIONS, '--no-playlist', '--no-progress', '--restrict-filenames', '--no-part', '--no-mtime',
             '-o', '%(title).120B [%(id)s].%(ext)s',
             ...(format ? ['-f', String(format)] : []),
             url,
