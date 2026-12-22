@@ -362,6 +362,7 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     await relate(newId);
     await fileAlongside(newId);
 
+    let deliveredUrl = fileDoc.locations[0].url;
     // Another backend than home: hand the bytes over (the index entry follows).
     if (to && to !== 'workspace:home') {
         const moved = await workspace.transferDocumentBytes(await workspace.get(newId), {
@@ -369,6 +370,7 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
             from: { backend: 'workspace:home', key: relFile },
         });
         if (!moved || moved.state === 'pending') throw new Error(`Download delivery to ${to} is not complete; source link retained`);
+        deliveredUrl = moved.to?.url || moved.locations?.find(location => location.backend === to && location.synced)?.url;
         if (moved) { logger.debug(`rule download: ${relFile} moved on to ${to}`); }
     }
 
@@ -376,5 +378,7 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     await finish();
 
     logger.debug(`rule download: ${doc.id} ${kind} ${fetchUrl} → ${to || 'workspace:home'} (doc ${newId}, filed at ${targets.map((t) => `${t.tree}:${t.path}`).join(', ') || 'nowhere'})`);
-    return { status: 'ok', file: relFile, documentId: newId };
+    return { status: 'ok', file: relFile, documentId: newId, targets: [
+        ...(deliveredUrl ? [deliveredUrl] : []), ...targets.map(target => target.tree + ':' + target.path),
+    ] };
 }

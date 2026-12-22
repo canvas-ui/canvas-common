@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { documentLinkUrl } from './download.js';
+import { youtubeVideoId } from '../fetchers/drivers/video/index.js';
 import { explainRule } from './rules.js';
 import { classifyDocument, normalizeSchemaId } from '../../db/classifier.js';
 import { filedTreePaths } from '../../db/placements.js';
@@ -13,6 +15,10 @@ export class BackfillRequestError extends Error {
         super(message);
         this.statusCode = statusCode;
     }
+}
+
+export function ruleRevision(rule) {
+    return crypto.createHash('sha256').update(JSON.stringify(rule)).digest('hex');
 }
 
 export function requireBackfillRule(hooks, ruleId) {
@@ -79,10 +85,20 @@ export async function discoverBackfillDocuments(workspace, { paths = [], path, i
 
 // One page of documents through a rule or JS hook. `onResult` sees each
 // document as it finishes; `shouldStop` ends the page early between documents.
-export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'document.inserted', schema, path, ids, filters, limit = 100, offset = 0, dryRun = false }, { onResult, shouldStop } = {}) {
+export function runBackfillBatch(workspace, request, options) {
+    return evaluateBatch(workspace, request, options);
+}
+
+// A draft never enters the rule registry or the action dispatcher.
+export function previewDraft(workspace, rule, { limit, offset }) {
+    const event = [rule.when.event].flat()[0];
+    return evaluateBatch(workspace, { ruleId: rule.id, event, dryRun: true, limit, offset }, {}, { ...rule, enabled: true });
+}
+
+async function evaluateBatch(workspace, { ruleId, hookFile, event = 'document.inserted', schema, path, ids, filters, limit = 100, offset = 0, dryRun = false }, { onResult, shouldStop, revision } = {}, draft) {
     if ((ruleId ? 1 : 0) + (hookFile ? 1 : 0) !== 1) throw new BackfillRequestError(400, 'Pass exactly one of ruleId or hookFile');
     const hooks = workspace.hooks;
-    const rule = ruleId ? requireBackfillRule(hooks, ruleId) : null;
+    const rule = draft || (ruleId ? requireBackfillRule(hooks, ruleId) : null);
 
     // Discovery: schema filter from the request, else from the rule's own
     // matcher (short names → full ids via the classifier map — plain prefix
@@ -118,15 +134,17 @@ export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'd
     }
     const { docs, nextOffset, total } = page;
 
+    const selected = ids && new Set(ids);
     const results = [];
     let matched = 0;
     let failed = 0;
     for (const document of docs) {
         if (shouldStop?.()) break;
-        if (!document?.id) continue;
+        if (!document?.id || (selected && !selected.has(document.id))) continue;
         // Where the document is filed now stands in for the landing selector
         // of a live event.
-        const treePaths = filedTreePaths(await workspace.listDocumentPlacements(document.id).catch(() => []));
+        const placements = workspace.listDocumentPlacements(document.id);
+        const treePaths = filedTreePaths(await (draft || selected ? placements : placements.catch(() => [])));
         const payload = {
             id: document.id, document, context: null, directory: null, treePaths,
             eventId: crypto.randomUUID(), origin: 'backfill', depth: 0, backfill: true,
@@ -136,11 +154,28 @@ export async function runBackfillBatch(workspace, { ruleId, hookFile, event = 'd
             const explained = rule
                 ? explainRule(rule, event, classifyDocument(document, payload))
                 : { matched: null, checks: [] }; // JS hooks decide in code
+            if (draft) {
+                if (!explained.matched) continue;
+                const url = documentLinkUrl(document);
+                if (draft.then.length === 1 && draft.then[0].action === 'download' && (!url || document.schema === 'data/schema/file')) continue;
+                matched++;
+                results.push({
+                    docId: document.id,
+                    title: String(document.data?.title || document.data?.label || document.data?.subject || document.metadata?.filename || url || '#' + document.id).slice(0, 180),
+                    videoId: youtubeVideoId(url),
+                    folders: Object.entries(treePaths).filter(([tree]) => tree !== 'backends')
+                        .flatMap(([tree, paths]) => paths.map(path => tree + ':' + path)),
+                });
+                continue;
+            }
             if (explained.matched) matched++;
             results.push({ docId: document.id, schema: document.schema, matched: explained.matched, checks: explained.checks });
             continue;
         }
 
+        if (revision && revision !== ruleRevision(requireBackfillRule(hooks, ruleId))) {
+            throw new Error('Automation changed during the run. Review it again before continuing.');
+        }
         const outcome = await hooks.runTargeted(ruleId ? { ruleId } : { hookFile }, event, payload, { trigger: 'backfill' });
         if (outcome.status !== 'skipped') matched++;
         if (outcome.status === 'error') failed++;

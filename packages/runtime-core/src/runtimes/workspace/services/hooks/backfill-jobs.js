@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createLogger } from '../../../../utils/log.js';
-import { BACKFILL_JOB_LIMIT, BackfillRequestError, requireBackfillRule, runBackfillBatch } from './backfill.js';
+import { BACKFILL_JOB_LIMIT, BackfillRequestError, requireBackfillRule, ruleRevision, runBackfillBatch } from './backfill.js';
 
 const logger = createLogger('hooks:backfill-jobs');
 
@@ -33,14 +33,16 @@ export default class BackfillJobs {
         this.#track = track;
     }
 
-    start({ ruleIds, limit = BACKFILL_JOB_LIMIT }) {
-        for (const ruleId of ruleIds) requireBackfillRule(this.#workspace.hooks, ruleId);
-        const same = JSON.stringify(ruleIds);
-        const running = [...this.#jobs.values()].find((job) => job.status === 'running' && JSON.stringify(job.ruleIds) === same);
+    start({ ruleIds, limit = BACKFILL_JOB_LIMIT, ids, event }) {
+        const rules = ruleIds.map(ruleId => requireBackfillRule(this.#workspace.hooks, ruleId));
+        if (ids && (ruleIds.length !== 1 || !ids.length)) throw new BackfillRequestError(400, 'Select items for one rule at a time');
+        const revision = ids && ruleRevision(rules[0]);
+        const same = JSON.stringify([ruleIds, ids, event, revision]);
+        const running = [...this.#jobs.values()].find((job) => job.status === 'running' && JSON.stringify([job.ruleIds, job.ids, job.event, job.revision]) === same);
         if (running) return { ...running };
 
         const job = {
-            id: crypto.randomUUID(), kind: 'rule-backfill', ruleIds, limit, status: 'running',
+            id: crypto.randomUUID(), kind: 'rule-backfill', ruleIds, limit, ...(ids && { ids, revision }), ...(event && { event }), status: 'running',
             ruleIndex: 0, offset: 0, processed: 0, total: null,
             checked: 0, applied: 0, skipped: 0, failed: 0, error: null,
             startedAt: new Date().toISOString(), finishedAt: null,
@@ -115,10 +117,14 @@ export default class BackfillJobs {
             for (;;) {
                 const ruleId = job.ruleIds[job.ruleIndex];
                 while (job.offset !== null) {
-                    const page = await runBackfillBatch(this.#workspace, { ruleId, limit: job.limit, offset: job.offset }, { onResult, shouldStop });
+                    // Page the reviewed IDs themselves: earlier actions may change folder membership.
+                    const ids = job.ids?.slice(job.offset, job.offset + job.limit);
+                    const page = await runBackfillBatch(this.#workspace, {
+                        ruleId, event: job.event, ids, limit: job.limit, offset: ids ? 0 : job.offset,
+                    }, { onResult, shouldStop, revision: job.revision });
                     if (shouldStop()) break;
-                    job.total = page.total ?? null;
-                    job.offset = page.nextOffset;
+                    job.total = job.ids?.length ?? page.total ?? null;
+                    job.offset = ids ? (job.offset + ids.length < job.ids.length ? job.offset + ids.length : null) : page.nextOffset;
                     this.#save();
                     lastEvent = Date.now();
                     this.#emit('job.progress', job);

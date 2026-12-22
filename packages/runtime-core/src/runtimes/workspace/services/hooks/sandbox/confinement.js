@@ -147,14 +147,14 @@ export function spawnConfined(workspace, { command, args, runner = false }, opti
 }
 
 export function spawnDownloadTool(command, args, cwd) {
-    if (!['yt-dlp', 'wget'].includes(command)) throw new Error('Unknown download tool');
+    if (!['yt-dlp', 'wget', 'ffmpeg'].includes(command)) throw new Error('Unknown download tool');
     const wrapped = systemArgs(true);
     return launch(wrapped, {
         stdio: ['ignore', 'pipe', 'pipe'], detached: true,
         env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8' },
     }, mount => {
-        mount(cwd);
-        wrapped.push('--chdir', cwd, '--', command, ...args);
+        if (cwd) mount(cwd);
+        wrapped.push('--chdir', cwd || '/tmp', '--', command, ...args);
     });
 }
 

@@ -1,6 +1,7 @@
 import { isRuleFile, transformRuleFile, mapRulePaths, rulePathMapper, landingSelectors } from '../../../runtimes/workspace/services/hooks/rule-paths.js';
 'use strict';
 
+import { reviewDraft } from '../../../runtimes/workspace/services/hooks/review.js';
 import { runBackfillBatch, BackfillRequestError, BACKFILL_MAX_LIMIT, BACKFILL_JOB_LIMIT } from '../../../runtimes/workspace/services/hooks/backfill.js';
 
 import path from 'path';
@@ -591,6 +592,36 @@ export default async function workspaceHooksRoutes(fastify) {
     }
   });
 
+  fastify.post('/preview', {
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('read')],
+    schema: {
+      description: 'Check an unsaved automation against current documents without saving or executing it. Results contain matching items only. Pass nextOffset as offset for the next page.',
+      body: {
+        type: 'object', additionalProperties: false, required: ['rule'],
+        properties: {
+          rule: {
+            type: 'object', required: ['id', 'when', 'then'],
+            properties: {
+              id: { type: 'string', minLength: 1 },
+              when: { type: 'object', required: ['event'], properties: {
+                event: { anyOf: [{ type: 'string', minLength: 1 }, { type: 'array', minItems: 1, items: { type: 'string' } }] },
+              } },
+              then: { type: 'array', minItems: 1, items: { type: 'object', required: ['action'], properties: { action: { type: 'string' } } } },
+            },
+          },
+          limit: { type: 'integer', minimum: 1, maximum: BACKFILL_MAX_LIMIT, default: 100 },
+          offset: { type: 'integer', minimum: 0, default: 0 },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    try {
+      const result = await reviewDraft(request.workspace, request.body);
+      const response = new ResponseObject().success(result, 'Automation preview');
+      return reply.code(response.statusCode).send(response.getResponse());
+    } catch (error) { return sendBackfillError(request, reply, error); }
+  });
+
   // cascade-guarded like any automation. Each envelope carries the document's
   // LIVE tree placements (payload.treePaths), so `when.path` matchers — incl.
   // tree-qualified ones like 'backends:/github/x' — evaluate against where
@@ -653,6 +684,8 @@ export default async function workspaceHooksRoutes(fastify) {
         type: 'object',
         required: ['ruleIds'],
         properties: {
+          ids: { type: 'array', minItems: 1, uniqueItems: true, maxItems: BACKFILL_MAX_LIMIT, items: { type: 'integer', minimum: 1, maximum: 4294967295 } },
+          event: { type: 'string', minLength: 1 },
           ruleIds: { type: 'array', items: { type: 'string' }, minItems: 1 },
           limit: { type: 'integer', minimum: 1, maximum: BACKFILL_MAX_LIMIT, default: BACKFILL_JOB_LIMIT },
         },
