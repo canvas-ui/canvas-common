@@ -3,8 +3,8 @@
 /**
  * Confinement of user-authored code: hook scripts and rule scripts.
  *
- * Such code runs in its own process, never in the workspace process, and by
- * default inside a bubblewrap sandbox that shows it:
+ * Such code runs in its own process, never in the workspace process, inside
+ * a bubblewrap sandbox that shows it:
  *   - the workspace's files (read-write), with the workspace's own runtime
  *     folders (database, config, keys, logs) hidden,
  *   - the hooks and scripts folders (read-only),
@@ -15,16 +15,10 @@
  * home, no account home, no other process. Its environment is built here and
  * carries nothing of the server's.
  *
- * Settings (process environment):
- *   CANVAS_HOOK_SANDBOX          `bwrap` (default) or `none`. `none` runs the
- *                                code unconfined under the server's account;
- *                                it is for a server with a single user.
- *   CANVAS_HOOK_SANDBOX_NETWORK  `host` (default) or `none`.
- *   CANVAS_HOOK_SANDBOX_PATHS    extra read-only folders, separated like PATH
- *                                (tools installed outside /usr).
+ * Only built-in download tools share the network, with a private staging folder.
  */
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,26 +41,9 @@ const RUNNER_FILES = [
 ];
 
 const SYSTEM_DIRS = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32'];
-const SYSTEM_FILES = [
-    '/etc/resolv.conf', '/etc/hosts', '/etc/host.conf', '/etc/gai.conf', '/etc/nsswitch.conf',
-    '/etc/passwd', '/etc/group', '/etc/localtime', '/etc/mime.types', '/etc/protocols', '/etc/services',
-    '/etc/ssl', '/etc/ca-certificates', '/etc/pki', '/etc/alternatives',
-    '/etc/ld.so.cache', '/etc/ld.so.conf', '/etc/ld.so.conf.d',
-];
-const MODES = ['bwrap', 'none'];
-const NETWORKS = ['host', 'none'];
+const SYSTEM_FILES = ['/etc/localtime', '/etc/ld.so.cache', '/etc/alternatives'];
+const NETWORK_FILES = ['/etc/resolv.conf', '/etc/hosts', '/etc/nsswitch.conf', '/etc/ssl/certs'];
 const PROBE_RETRY_MS = 30_000;
-
-function setting(name, allowed) {
-    const value = String(process.env[name] || allowed[0]).trim().toLowerCase();
-    if (!allowed.includes(value)) {
-        throw Object.assign(new Error(`${name} is "${process.env[name]}"; it is one of: ${allowed.join(', ')}`), { code: 'HOOK_SANDBOX_CONFIG' });
-    }
-    return value;
-}
-
-/** `bwrap` or `none`. */
-export function sandboxMode() { return setting('CANVAS_HOOK_SANDBOX', MODES); }
 
 const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
 const exists = (target) => { try { fs.lstatSync(target); return true; } catch { return false; } };
@@ -75,7 +52,7 @@ const exists = (target) => { try { fs.lstatSync(target); return true; } catch { 
  * The folders of a workspace that confined code works with.
  * @returns {{ home: string, tmp: string, scriptHome: string, readOnly: string[], hidden: string[] }}
  */
-export function sandboxFolders(workspace) {
+function sandboxFolders(workspace) {
     const home = path.resolve(workspace.homePath);
     // The workspace's own runtime folders, where they lie inside its files;
     // a folder inside another one of them is hidden with it.
@@ -84,7 +61,7 @@ export function sandboxFolders(workspace) {
         home,
         tmp: path.resolve(workspace.tmpPath),
         scriptHome: path.join(path.resolve(workspace.varPath), 'sandbox-home'),
-        readOnly: [...new Set([workspace.gitInternalPath, workspace.hooksPath, workspace.scriptsPath].map(p => path.resolve(p)))],
+        readOnly: [...new Set([workspace.hooksPath, workspace.scriptsPath].map(p => path.resolve(p)))],
         hidden: [...new Set(internal)].filter(p => !internal.some(other => other !== p && inside(other, p))),
     };
 }
@@ -93,7 +70,7 @@ export function sandboxFolders(workspace) {
 export function sandboxEnv(workspace, extra = {}) {
     const { tmp, scriptHome } = sandboxFolders(workspace);
     return {
-        PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+        PATH: '/usr/local/bin:/usr/bin:/bin',
         ...(process.env.LANG ? { LANG: process.env.LANG } : {}),
         ...(process.env.TZ ? { TZ: process.env.TZ } : {}),
         HOME: scriptHome,
@@ -103,57 +80,82 @@ export function sandboxEnv(workspace, extra = {}) {
     };
 }
 
-function systemArgs() {
+function systemArgs(network = false) {
     const args = ['--unshare-all', '--new-session', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp'];
-    if (setting('CANVAS_HOOK_SANDBOX_NETWORK', NETWORKS) === 'host') args.push('--share-net');
+    args.push('--cap-drop', 'ALL', '--die-with-parent');
+    if (network) args.push('--share-net');
     for (const dir of SYSTEM_DIRS) {
         let stat;
         try { stat = fs.lstatSync(dir); } catch { continue; }
         if (stat.isSymbolicLink()) args.push('--symlink', fs.readlinkSync(dir), dir);
         else args.push('--ro-bind', dir, dir);
     }
-    for (const file of SYSTEM_FILES) {
+    for (const file of network ? [...SYSTEM_FILES, ...NETWORK_FILES] : SYSTEM_FILES) {
         // A link (resolv.conf under systemd) is bound by what it points to.
         try { args.push('--ro-bind', fs.realpathSync(file), file); } catch { /* not on this system */ }
     }
-    const extra = String(process.env.CANVAS_HOOK_SANDBOX_PATHS || '').split(path.delimiter).map(p => p.trim()).filter(Boolean);
-    for (const target of [process.execPath, ...extra]) {
-        if (!path.isAbsolute(target) || !exists(target)) continue;
-        if (SYSTEM_DIRS.some(dir => inside(dir, target))) continue;
-        args.push('--ro-bind', target, target);
+    if (!network && !SYSTEM_DIRS.some(dir => inside(dir, process.execPath))) {
+        args.push('--ro-bind', process.execPath, process.execPath);
     }
     return args;
 }
 
-function workspaceArgs({ home, tmp, scriptHome, readOnly, hidden }) {
-    const args = ['--bind', home, home];
-    // Mounts apply in order: the files first, then empty folders over the
-    // workspace's own runtime folders, then the few of those a script needs.
-    for (const dir of hidden) args.push('--tmpfs', dir);
-    for (const dir of readOnly) if (exists(dir)) args.push('--ro-bind', dir, dir);
-    args.push('--bind', tmp, tmp, '--bind', scriptHome, scriptHome);
-    return args;
+// Pin each mount before validating it. A symlink swap must never expose a
+// different directory between validation and bubblewrap startup.
+function launch(args, options, configure) {
+    const stdio = [...options.stdio];
+    const mount = (dir, readOnly = false) => {
+        const fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+        const index = stdio.push(fd) - 1;
+        if (fs.readlinkSync('/proc/self/fd/' + fd) !== dir) throw new Error('Unsafe sandbox mount: ' + dir);
+        args.push(readOnly ? '--ro-bind-fd' : '--bind-fd', String(index), dir);
+    };
+    try {
+        configure(mount);
+        return spawn('bwrap', args, { ...options, stdio });
+    } finally {
+        for (const fd of stdio.slice(options.stdio.length)) fs.closeSync(fd);
+    }
 }
 
-/**
- * The command that runs `command` confined to `workspace`.
- * @param {Object} workspace
- * @param {Object} spec
- * @param {string} spec.command
- * @param {string[]} [spec.args]
- * @param {string} [spec.cwd] - working folder, inside the workspace
- * @param {boolean} [spec.runner] - the command is the hook runner: its own files are shown to it
- * @returns {{ command: string, args: string[] }} unchanged when CANVAS_HOOK_SANDBOX is `none`
- */
-export function confine(workspace, { command, args = [], cwd, runner = false }) {
-    const folders = sandboxFolders(workspace);
-    // The working folder, TMPDIR and HOME of the code exist in either mode.
-    for (const dir of [folders.home, folders.tmp, folders.scriptHome]) fs.mkdirSync(dir, { recursive: true });
-    if (sandboxMode() === 'none') return { command, args };
-    const wrapped = [...systemArgs(), ...workspaceArgs(folders), '--die-with-parent'];
-    if (runner) for (const file of RUNNER_FILES) wrapped.push('--ro-bind', file, file);
-    if (cwd) wrapped.push('--chdir', cwd);
-    return { command: 'bwrap', args: [...wrapped, '--', command, ...args] };
+// Event and rule IDs are caller input. Never use them as filesystem paths.
+export function scratchDirectory(workspace, prefix) {
+    const tmp = path.resolve(workspace.tmpPath, 'automation');
+    if (!inside(path.resolve(workspace.rootPath), tmp)) throw new Error('Outside workspace: ' + tmp);
+    fs.mkdirSync(tmp, { recursive: true });
+    if (fs.realpathSync(tmp) !== tmp) throw new Error('Unsafe workspace tmp directory');
+    return fs.mkdtempSync(path.join(tmp, prefix));
+}
+
+export function spawnConfined(workspace, { command, args, runner = false }, options) {
+    const { home, tmp, scriptHome, readOnly, hidden } = sandboxFolders(workspace);
+    const root = path.resolve(workspace.rootPath);
+    for (const dir of [home, tmp, scriptHome, ...readOnly]) {
+        if (!inside(root, dir)) throw new Error('Outside workspace: ' + dir);
+    }
+    for (const dir of [home, tmp, scriptHome]) fs.mkdirSync(dir, { recursive: true });
+    const wrapped = systemArgs();
+    return launch(wrapped, options, mount => {
+        mount(home);
+        for (const dir of hidden) wrapped.push('--tmpfs', dir);
+        for (const dir of readOnly) if (exists(dir)) mount(dir, true);
+        mount(tmp);
+        mount(scriptHome);
+        if (runner) for (const file of RUNNER_FILES) wrapped.push('--ro-bind', file, file);
+        wrapped.push('--chdir', options.cwd, '--', command, ...args);
+    });
+}
+
+export function spawnDownloadTool(command, args, cwd) {
+    if (!['yt-dlp', 'wget'].includes(command)) throw new Error('Unknown download tool');
+    const wrapped = systemArgs(true);
+    return launch(wrapped, {
+        stdio: ['ignore', 'pipe', 'pipe'], detached: true,
+        env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8' },
+    }, mount => {
+        mount(cwd);
+        wrapped.push('--chdir', cwd, '--', command, ...args);
+    });
 }
 
 let probe = null;
@@ -162,13 +164,12 @@ let retryAt = 0;
 
 function probeBubblewrap() {
     return new Promise((resolve, reject) => {
-        execFile('bwrap', [...systemArgs(), '--die-with-parent', '--', process.execPath, '-e', ''], { timeout: 15_000, env: { PATH: process.env.PATH || '' } }, (err, _stdout, stderr) => {
+        execFile('bwrap', [...systemArgs(), '--', process.execPath, '-e', ''], { timeout: 15_000, env: { PATH: process.env.PATH || '' } }, (err, _stdout, stderr) => {
             if (!err) return resolve();
             const why = err.code === 'ENOENT' ? 'bubblewrap (bwrap) is not installed' : String(stderr || err.message).trim().split('\n').pop();
             reject(Object.assign(new Error(
                 'Scripts run confined to their workspace, and this server cannot confine them: '
-                + `${why}. Install bubblewrap and allow unprivileged user namespaces, `
-                + 'or set CANVAS_HOOK_SANDBOX=none on a server with a single user.',
+                + `${why}. Install bubblewrap and allow unprivileged user namespaces.`,
             ), { code: 'HOOK_SANDBOX_UNAVAILABLE' }));
         });
     });
@@ -179,7 +180,6 @@ function probeBubblewrap() {
  * `HOOK_SANDBOX_UNAVAILABLE` and the reason when it cannot.
  */
 export async function assertSandbox() {
-    if (sandboxMode() === 'none') return;
     if (!probe || (retryAt && Date.now() >= retryAt)) {
         retryAt = 0;
         probe = probeBubblewrap();

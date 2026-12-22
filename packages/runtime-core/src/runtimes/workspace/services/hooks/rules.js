@@ -4,7 +4,6 @@ import { mapRulePaths, rulePathMapper, parseRulePath, qualifyRulePath } from './
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { spawn } from 'child_process';
 import { isDisabledFile } from './naming.js';
 import { sanitizeSegment, joinKey, MIME_EXTENSIONS } from './key-utils.js';
 import { download, documentLinkUrl } from './download.js';
@@ -12,7 +11,7 @@ import { extractAttachments, emailDate } from './attachments.js';
 import { sendFile } from './send-file.js';
 import { classifyDocument } from '../../db/classifier.js';
 import { runAsHandler } from '../../runtime/actor.js';
-import { assertSandbox, confine, sandboxEnv } from './sandbox/confinement.js';
+import { assertSandbox, spawnConfined, scratchDirectory, sandboxEnv } from './sandbox/confinement.js';
 
 /**
  * Declarative hook rules (canvas.hook-rules/v1).
@@ -856,10 +855,7 @@ const ACTIONS = {
         const args = asArray(action.args || []).map((a) => interpolate(String(a), scope));
 
         const eventId = scope.payload?.eventId || crypto.randomUUID();
-        const handlerId = String(scope.rule?.id || 'rule').replace(/[^a-zA-Z0-9._-]+/g, '-');
-        const workDir = path.join(workspace.tmpPath, handlerId, eventId);
-        try { fs.mkdirSync(workDir, { recursive: true }); }
-        catch (err) { logger.warn(`rule script: work dir creation failed: ${err.message}`); return; }
+        const workDir = scratchDirectory(workspace, 'script-');
 
         // The script runs confined to the workspace like a hook file does
         // (sandbox/confinement.js); a server that cannot confine it fails the
@@ -870,7 +866,7 @@ const ACTIONS = {
             CANVAS_EVENT_ID: eventId,
             CANVAS_WORK_DIR: workDir,
         });
-        const { command, args: commandArgs } = confine(workspace, { command: 'bash', args: [scriptPath, ...args], cwd: workDir });
+        const script = { command: 'bash', args: [scriptPath, ...args] };
         const envelope = JSON.stringify({
             event: scope.event,
             eventId,
@@ -888,7 +884,7 @@ const ACTIONS = {
         };
 
         if (!action.output || typeof action.output !== 'object') {
-            const child = spawn(command, commandArgs, {
+            const child = spawnConfined(workspace, script, {
                 stdio: ['pipe', 'ignore', 'ignore'], detached: true, cwd: workDir, env,
             });
             child.on('error', (err) => logger.debug(`rule script: spawn failed: ${err.message}`));
@@ -903,7 +899,7 @@ const ACTIONS = {
             // detached → own process group, so the timeout can kill the whole
             // tree: killing only bash leaves its children holding the stdout
             // pipe open and 'close' never fires until they exit.
-            const child = spawn(command, commandArgs, {
+            const child = spawnConfined(workspace, script, {
                 stdio: ['pipe', 'pipe', 'ignore'], cwd: workDir, env, detached: true,
             });
             const chunks = [];
@@ -1007,7 +1003,7 @@ const TARGET_OCCUPIED = new Set(['target-exists', 'TARGET_CONFLICT']);
 // or qualified by driver ("s3:Universe"), which a reader can tell apart from a
 // folder or another backend of the same name elsewhere. The driver must match.
 const BACKEND_FIELDS = { store: ['to', 'from'], unstore: ['from', 'backends', 'ifOn'], download: ['to'], extractAttachments: ['to'] };
-export function backendAddress(reference, backends) {
+function backendAddress(reference, backends) {
     const text = String(reference ?? '').trim();
     if (!text || backends[text]) return text;
     const at = text.indexOf(':');

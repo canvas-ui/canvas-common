@@ -1,6 +1,6 @@
 {
   "$schema": "canvas.hook-rules/v1",
-  "$comment": "Declarative hook rules — the no-code companion to JS hooks. Rename to rules.json — strip the example- prefix — (or drop files into hooks/rules/*.json) to activate. `when` keys AND together; give a key an array for OR. Every matching rule fires. Matchers: event (required), schema, path (prefix), url (substring or {host,prefix,contains,regex}), from, to (any To/Cc recipient), subject (substring or {equals,contains,startsWith,regex}), mime ('image/*' globs), attachment (true = any; 'application/pdf' / ['image/*'] = attachment mime; {mime,filename} for both). Actions: link, unlink, tag, store (move/copy the document's BYTES between storage backends, with {{YYYY}}/{{MM}}/{{DD}}/{{HH}}/{{mm}}/{{ss}}/{{ext}}/{{basename}} key templating), unstore (delete the bytes from named backends, keeping the copies elsewhere), delete, destroy, agent, notify, script, emit. `{{doc.data.subject}}`-style templates work in agent prompts, notify messages and script args.",
+  "$comment": "Declarative hook rules — the no-code companion to JS hooks. Rename to rules.json — strip the example- prefix — (or drop files into hooks/rules/*.json) to activate. `when` keys AND together; give a key an array for OR. Every matching rule fires. Matchers: event (required), schema, path (prefix), url (substring or {host,prefix,contains,regex}), from, to (any To/Cc recipient), subject (substring or {equals,contains,startsWith,regex}), mime ('image/*' globs), attachment (true = any; 'application/pdf' / ['image/*'] = attachment mime; {mime,filename} for both). Actions: download (save and relate a link target), link, unlink, tag, store (move/copy the document's BYTES between storage backends, with {{YYYY}}/{{MM}}/{{DD}}/{{HH}}/{{mm}}/{{ss}}/{{ext}}/{{basename}} key templating), unstore (delete the bytes from named backends, keeping the copies elsewhere), delete, destroy, agent, notify, script, emit. `{{doc.data.subject}}`-style templates work in agent prompts, notify messages and script args.",
   "rules": [
     {
       "id": "photos-to-home",
@@ -187,6 +187,33 @@
           "args": [
             "{{doc.id}}"
           ]
+        }
+      ]
+    },
+    {
+      "id": "youtube-to-videos",
+      "enabled": false,
+      "description": "Save YouTube videos under Videos and file them beside their links",
+      "when": {
+        "event": [
+          "document.inserted",
+          "document.linked"
+        ],
+        "path": "ctx:/Videos",
+        "url": {
+          "host": [
+            "youtube.com",
+            "youtu.be"
+          ],
+          "regex": "^https?://(?:[\\w-]+\\.)*(?:youtu\\.be/|youtube\\.com/(?:watch\\?(?:[^#]*&)?v=|(?:shorts|embed|live|v)/))[\\w-]{11}(?:[?&#/]|$)"
+        }
+      },
+      "then": [
+        {
+          "action": "download",
+          "to": "workspace:home",
+          "folder": "Videos",
+          "kind": "video"
         }
       ]
     }

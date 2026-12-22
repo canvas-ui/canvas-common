@@ -103,7 +103,7 @@ workspace. They see:
 - the workspace's temp folder (`workspace.tmpPath`, also `TMPDIR`) and a
   private `HOME`, read-write;
 - the programs and libraries installed on the server (`/usr`), a private
-  `/tmp` kept in memory, and the network.
+  `/tmp` kept in memory and no host network.
 
 Nothing else of the server exists for them: no other workspace, no server
 configuration, no other process, and none of the server's environment
@@ -112,12 +112,8 @@ well; a hook changes documents through `ctx`, not through files. A program a
 hook starts and leaves running keeps running until it ends or the workspace
 stops.
 
-The server administrator can turn the confinement off for a server with a
-single user (`CANVAS_HOOK_SANDBOX=none`), cut the network
-(`CANVAS_HOOK_SANDBOX_NETWORK=none`) or show tools installed outside `/usr`
-(`CANVAS_HOOK_SANDBOX_PATHS`). On a server that cannot confine scripts and has
-not turned the confinement off, hooks and rule scripts do not run and the run
-log says why.
+Use the built-in download action for network downloads. If the server cannot
+confine scripts, they do not run and the run log says why.
 
 ## Classifier
 
@@ -225,11 +221,8 @@ only match `document.*` events that carry a document (batch fan-out included).
    (see [Confinement](#confinement)). Never commit secrets to this repo.
 6. **Dotfiles are never auto-indexed** — files starting with a dot are invisible
    to ingestion regardless of location.
-7. **Register produced files through the front door.** A script that downloads
-   something should print the file path; the hook then inserts the File
-   document itself (see `lib/insert-file.js` and the downloader examples) —
-   checksummed, located, linked, provenance-stamped. Don't drop files into
-   `home/` and hope the indexer notices.
+7. **Use download rules for links.** The download action registers the file,
+   files it beside the link and creates relations in both directions.
 
 ## Enable / disable
 
@@ -239,14 +232,9 @@ A filename prefix marks a file inactive — the engine skips it:
 - `disabled-*` — switched off (the UI toggle adds/strips this)
 - `_*` — legacy disable prefix, still honoured
 
-Enable by stripping the prefix (`example-youtube-downloader.js` →
-`youtube-downloader.js`) via the settings UI toggle, or `git mv` + push.
-
-Shipped examples (all disabled): `youtube-downloader`,
-`pinterest-downloader` + `image-categorizer` (pair — stage 2 exports
-`cascade = true` to see stage 1's inserts), `email-linker`,
-`to-sort-categorizer`, `ticket-notify`, `arxiv-summarizer`,
-`image-url-downloader`, `batch-tab-sorter` (`document.inserted.batch`),
+Enable an example by removing its prefix in Settings or via git.
+Examples include `image-categorizer`, `email-linker`, `to-sort-categorizer`,
+`ticket-notify`, `arxiv-summarizer`, `batch-tab-sorter` and
 `backend-tree-sync` (`started/` full sync + `tree.path.inserted/` incremental —
 mirrors a storage backend's folders, default `workspace:home`, into the
 context tree; config in `lib/backend-tree-sync.js`), plus `example-rules.json`
@@ -282,7 +270,5 @@ git clone https://canvas@<canvas-server>/rest/v2/workspaces/<workspace-id>/git/i
 ```
 
 Pushes force-checkout `hooks/` + `scripts/` into the live workspace and
-hot-reload. `scripts/*` are chmod 755 on deploy. From a JS hook, spawn a
-script, capture its stdout and register produced files via
-`lib/insert-file.js` (see `youtube-downloader`); rule `script` actions run
+hot-reload. `scripts/*` are chmod 755 on deploy. Rule `script` actions run
 confined the same way, with the event on stdin and a work folder of their own.

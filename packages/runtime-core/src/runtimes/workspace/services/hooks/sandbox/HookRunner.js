@@ -1,9 +1,8 @@
 'use strict';
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { spawn } from 'node:child_process';
 import { jsonLines } from './channel.js';
-import { RUNNER, assertSandbox, confine, sandboxEnv, sandboxMode } from './confinement.js';
+import { RUNNER, assertSandbox, spawnConfined, sandboxEnv } from './confinement.js';
 
 const IDLE_MS = 60_000;
 // A line from the runner is a hook's arguments or a log entry. The limit
@@ -93,14 +92,11 @@ export default class HookRunner {
     async #spawn() {
         await assertSandbox();
         const workspace = this.#workspace;
-        const confined = sandboxMode() !== 'none';
-        const { command, args } = confine(workspace, {
+        const proc = spawnConfined(workspace, {
             command: process.execPath,
-            args: [RUNNER, String(this.#idleMs), confined ? '1' : '0'],
-            cwd: workspace.homePath,
+            args: [RUNNER, String(this.#idleMs)],
             runner: true,
-        });
-        const proc = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe', 'pipe'], cwd: workspace.homePath, env: sandboxEnv(workspace) });
+        }, { stdio: ['ignore', 'pipe', 'pipe', 'pipe'], cwd: workspace.homePath, env: sandboxEnv(workspace) });
         const child = { kill: (signal) => proc.kill(signal), send: null };
         child.send = jsonLines(proc.stdio[3], (message) => this.#receive(child, message), {
             maxLine: MAX_LINE,

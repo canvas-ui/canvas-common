@@ -5,15 +5,18 @@ import path from 'path';
 import crypto from 'crypto';
 import { sanitizeSegment, joinKey, mimeForFilename } from './key-utils.js';
 import { resolveKind, getFetcher } from '../fetchers/index.js';
+import { youtubeVideoId } from '../fetchers/drivers/video/index.js';
 import { listFiles } from '../fetchers/lib.js';
+import { scratchDirectory } from './sandbox/confinement.js';
+import { documentUrl } from '../../db/classifier.js';
 import { filedPaths } from '../../db/placements.js';
 import { parseRulePath } from './rule-paths.js';
 import { assertPublicUrl } from '../../../../utils/ssrf-guard.js';
 
 /** The http(s) link a document points at (`data.url`, else `data.uri`), '' when none. */
 export function documentLinkUrl(doc) {
-    const url = [doc?.data?.url, doc?.data?.uri].find(value => typeof value === 'string' && value.trim());
-    return url && /^https?:\/\//i.test(url.trim()) ? url.trim() : '';
+    const url = documentUrl(doc);
+    return url && /^https?:\/\//i.test(url) ? url : '';
 }
 
 /**
@@ -65,7 +68,9 @@ export async function download(action, options) {
     const { workspace, doc } = options;
     let active = activeDownloads.get(workspace);
     if (!active) { active = new Map(); activeDownloads.set(workspace, active); }
-    const keys = [`url:${documentLinkUrl(doc) || doc?.id}`];
+    const url = documentLinkUrl(doc);
+    const videoId = action.kind === 'video' && !action.key ? youtubeVideoId(url) : null;
+    const keys = [videoId ? `youtube:${videoId}` : `url:${url || doc?.id}`];
     const title = pageTitle(doc?.data?.title);
     if (title) keys.push(`title:${title}`);
     const pending = keys.map(key => active.get(key)).filter(Boolean);
@@ -74,7 +79,7 @@ export async function download(action, options) {
     for (const key of keys) active.set(key, done);
     try {
         await Promise.all(pending);
-        return await downloadUnlocked(action, options);
+        return await downloadUnlocked(action, options, videoId);
     } finally {
         release();
         for (const key of keys) if (active.get(key) === done) active.delete(key);
@@ -137,13 +142,15 @@ function writeLedger(file, ledger) {
     } catch { /* best effort */ }
 }
 
-function sha256(file) {
-    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+async function sha256(file) {
+    const hash = crypto.createHash('sha256');
+    for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+    return hash.digest('hex');
 }
 
 // ── The action ───────────────────────────────────────────────────────────────
 
-async function downloadUnlocked(action, { workspace, doc, context, scope, logger, provenance, helpers, fetchers = {} }) {
+async function downloadUnlocked(action, { workspace, doc, context, scope, logger, provenance, helpers, fetchers = {} }, videoId) {
     const { interpolate, expandKeyTemplate, directorySelector } = helpers;
     if (!doc?.id) { logger.debug('rule download: event carries no document, skipping'); return; }
     if (doc.schema === 'data/schema/file') return { status: 'skipped', error: 'Already a downloaded file' };
@@ -201,7 +208,8 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     // Reuse a completed download for this source, rule and destination.
     const ledgerFile = path.join(workspace.varPath, LEDGER_FILE);
     const ledger = readLedger(ledgerFile);
-    const ledgerKey = JSON.stringify([scope.rule?.id || 'rule', doc.id, url, to, destRel, action.insert || null, action.kind || 'auto']);
+    const identity = videoId ? ['youtube', videoId, action.format || null] : [doc.id, url];
+    const ledgerKey = JSON.stringify([scope.rule?.id || 'rule', ...identity, to, destRel, action.insert || null, action.kind || 'auto']);
     const previous = ledger[ledgerKey];
     const relate = async (id) => {
         await workspace.assertRelation(id, 'derived-from', doc.id);
@@ -255,10 +263,7 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     const timeoutMs = Math.min(Math.max(5, Number(action.timeout) || DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S) * 1000;
     const maxBytes = Math.max(1024, Number(action.maxBytes) || DEFAULT_MAX_BYTES);
 
-    const eventId = scope.payload?.eventId || crypto.randomUUID();
-    const handlerId = String(scope.rule?.id || 'rule').replace(/[^a-zA-Z0-9._-]+/g, '-');
-    const workDir = path.join(workspace.tmpPath, handlerId, `download-${eventId}`);
-    fs.mkdirSync(workDir, { recursive: true });
+    const workDir = scratchDirectory(workspace, 'download-');
 
     const title = String(doc?.data?.title || '').trim();
     const fallbackBase = sanitizeSegment(title, `download-${doc.id}`);
@@ -313,7 +318,7 @@ async function downloadUnlocked(action, { workspace, doc, context, scope, logger
     // Index the entry file exactly where the link is filed (or at `insert`).
     const relFile = path.relative(homeRoot, entryFinal).split(path.sep).join('/');
     const stat = fs.statSync(entryFinal);
-    const checksum = sha256(entryFinal);
+    const checksum = await sha256(entryFinal);
     const contentType = mimeForFilename(entryFinal);
     // The same bytes are already a document: keep it and its locations.
     // Indexing the staged copy would replace them with this home file.

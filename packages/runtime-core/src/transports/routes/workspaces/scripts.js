@@ -8,8 +8,7 @@ import { requireAutomation } from '../../middleware/automation-acl.js';
 
 /**
  * Workspace scripts management — the `git/scripts/` sibling of the hooks
- * routes. Scripts are the shell helpers hooks spawn (ytdl.sh, fetch-url.sh,
- * user-written ones); like hooks they live in the workspace git repo, so
+ * routes. Like hooks, they live in the workspace git repo, so
  * writes are committed and a push/clone via /workspaces/:id/git sees them.
  */
 

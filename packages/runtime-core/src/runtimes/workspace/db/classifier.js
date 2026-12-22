@@ -94,6 +94,10 @@ export function normalizeSchemaId(name) {
     return value.includes('/') ? value : (SCHEMAS[value] || `${SCHEMA_PREFIX}${value}`);
 }
 
+export function documentUrl(doc) {
+    return [doc?.data?.url, doc?.data?.uri].find(value => typeof value === 'string' && value.trim())?.trim() || null;
+}
+
 function parseUrl(url) {
     if (!url || typeof url !== 'string') { return null; }
     try {
@@ -160,7 +164,7 @@ class Classification {
             const derived = mimeFromLocations(doc?.locations);
             if (derived) { this.mime = derived; }
         }
-        this.url = typeof doc?.data?.url === 'string' ? doc.data.url : null;
+        this.url = documentUrl(doc);
         this.parsedUrl = parseUrl(this.url);
         this.host = this.parsedUrl ? this.parsedUrl.hostname.toLowerCase().replace(/^www\./, '') : null;
         this.from = normalizeAddress(doc?.data?.from);

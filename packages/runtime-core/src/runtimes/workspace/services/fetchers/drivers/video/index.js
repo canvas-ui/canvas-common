@@ -16,6 +16,19 @@ function isVideoUrl(url) {
     return VIDEO_HOSTS.some((h) => hostMatches(host, h));
 }
 
+// Identify a single video across share, watch and embed URLs. Playlists
+// and channels have no single-video identity.
+export function youtubeVideoId(url) {
+    const host = hostOf(url);
+    if (!hostMatches(host, 'youtu.be') && !hostMatches(host, 'youtube.com')) return null;
+    const { pathname, searchParams } = new URL(url);
+    const [, route, value] = pathname.split('/');
+    const id = hostMatches(host, 'youtu.be') ? route
+        : route === 'watch' ? searchParams.get('v')
+            : ['shorts', 'embed', 'live', 'v'].includes(route) ? value : null;
+    return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+}
+
 class VideoFetcher extends BaseFetcher {
     static kind = 'video';
     static layout = 'file';
@@ -25,7 +38,7 @@ class VideoFetcher extends BaseFetcher {
     static async fetch(url, { workDir, timeoutMs, logger, action }) {
         const format = action?.format;
         const args = [
-            '--no-playlist', '--no-progress', '--restrict-filenames', '--no-part', '--no-mtime',
+            '--ignore-config', '--no-playlist', '--no-progress', '--restrict-filenames', '--no-part', '--no-mtime',
             '-o', '%(title).120B [%(id)s].%(ext)s',
             ...(format ? ['-f', String(format)] : []),
             url,

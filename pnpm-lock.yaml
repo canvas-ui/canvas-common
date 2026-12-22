@@ -18,8 +18,8 @@ importers:
         specifier: github:canvas-ui/canvas-synapsd#main
         version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/25dcdce537162ff6de30e0e72f4c099ff8fb5e71(@types/node@26.6.4)
       '@augmentd-labs/canvas-web':
-        specifier: ^2.30.27
-        version: 2.30.27
+        specifier: ^2.30.28
+        version: 2.30.28
       '@canvas-local/undici':
         specifier: npm:undici@^6.21.3
         version: undici@6.29.0
@@ -169,8 +169,8 @@ importers:
         specifier: github:canvas-ui/canvas-synapsd#main
         version: https://codeload.github.com/canvas-ui/canvas-synapsd/tar.gz/25dcdce537162ff6de30e0e72f4c099ff8fb5e71(@types/node@26.6.4)
       '@augmentd-labs/canvas-web':
-        specifier: ^2.30.27
-        version: 2.30.27
+        specifier: ^2.30.28
+        version: 2.30.28
       '@fastify/error':
         specifier: ^3.4.1
         version: 3.4.1
@@ -375,8 +375,8 @@ packages:
   '@augmentd-labs/canvas-web@2.15.0':
     resolution: {integrity: sha512-PSmxpltIDOsQt1JmKDKOrrAIbYOEBQGUcaYoygKteSuBgPwlGIghMtskhZqxYNwI0Me9ipSIGAuxWnP04Sm64w==}
 
-  '@augmentd-labs/canvas-web@2.30.27':
-    resolution: {integrity: sha512-33FEM4C9NjdHGJqnqcAfjaLoHkdQDRwWw1pNGgyggXgFQsHMiTcb0HjVVTMxHTMcW41uqEwAxfLYj5gH86dKgQ==}
+  '@augmentd-labs/canvas-web@2.30.28':
+    resolution: {integrity: sha512-aryfkPXhKdCjffslIuUps31Qj0C7KuTRD6Ub3MVgJUN4/z0JnpC67+k8nIQjlpC7kDtc0bQ3MRtYAsvlWCys9A==}
 
   '@aws-sdk/checksums@3.1001.3':
     resolution: {integrity: sha512-CcAkVyEUKGngbEqJdVdSc53Iy52+XzVL5NIcTen2BlK8UByNC1DThVtf5VKSrNzyA+SqyTvs+3S+knVBbOUizQ==}
@@ -3231,7 +3231,7 @@ snapshots:
 
   '@augmentd-labs/canvas-web@2.15.0': {}
 
-  '@augmentd-labs/canvas-web@2.30.27': {}
+  '@augmentd-labs/canvas-web@2.30.28': {}
 
   '@aws-sdk/checksums@3.1001.3':
     dependencies:

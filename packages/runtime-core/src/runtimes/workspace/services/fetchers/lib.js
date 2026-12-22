@@ -2,7 +2,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { spawn } from 'child_process';
+import { spawnDownloadTool } from '../hooks/sandbox/confinement.js';
 import { sanitizeSegment, MIME_EXTENSIONS } from '../hooks/key-utils.js';
 import { publicFetch } from '../../../../utils/ssrf-guard.js';
 
@@ -51,7 +51,7 @@ export function filenameFromResponse(res, url, fallbackBase) {
 /** Spawn an external tool in its own process group; a timeout kills the whole group. */
 export function runTool(cmd, args, { cwd, timeoutMs, logger, label }) {
     return new Promise((resolve, reject) => {
-        const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+        const child = spawnDownloadTool(cmd, args, cwd);
         let stderr = '';
         child.stderr.on('data', (chunk) => { if (stderr.length < 8192) { stderr += chunk.toString(); } });
         child.stdout.on('data', () => {});
