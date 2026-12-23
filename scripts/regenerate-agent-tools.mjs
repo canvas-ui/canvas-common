@@ -5,7 +5,9 @@ const target = new URL('../runtimes/agent/src/core/agent/', import.meta.url);
 const check = process.argv.includes('--check');
 let changed = false;
 const tools = fs.readdirSync(new URL('tools/', source)).filter(name => name.endsWith('.js')).map(name => 'tools/' + name);
-for (const [from, to] of [...tools.map(file => [file, file]), ['config/files.js', 'files.js'],
+for (const [from, to] of [...tools.map(file => [file, file]), ['config/files.js', 'config/files.js'],
+    ['config/paths.js', 'config/paths.js'], ['../../utils/document-names.js', '../../utils/document-names.js'],
+    ...['worker', 'worker-session', 'sandbox', 'sandbox-worker'].map(name => [`runtime/${name}.js`, `runtime/${name}.js`]),
     ['Agent.js', 'Agent.js'], ['../../hub/agents/index.js', 'index.js'],
     ['../../hub/agents/runtime-env.js', 'runtime-env.js'], ['../../hub/agents/AgentTokens.js', 'lib/AgentTokens.js'],
     ['../../hub/agents/validation.js', 'validation.js'], ['config/models.js', 'config/models.js'], ['config/generation.js', 'config/generation.js'],
@@ -15,12 +17,11 @@ for (const [from, to] of [...tools.map(file => [file, file]), ['config/files.js'
     ['../../../tests/hub/local-host/model-service.js', '../../../tests/model-service.js']]) {
     let code = fs.readFileSync(new URL(from, source), 'utf8');
     // The standalone package has a flat agent directory and its own auth entry.
-    if (from === 'Agent.js') code = code.replaceAll('./runtime/worker-session.js', './worker-session.js')
-        .replaceAll('./runtime/view-context.js', './view-context.js').replaceAll('./config/files.js', './files.js');
+    if (from === 'Agent.js') code = code.replaceAll('./runtime/view-context.js', './view-context.js');
     if (from.startsWith('../../hub/agents/')) code = code
         .replaceAll('../../runtimes/agent/Agent.js', './Agent.js')
         .replaceAll('../../runtimes/agent/tools/index.js', './tools/index.js')
-        .replaceAll('../../runtimes/agent/config/files.js', './files.js')
+        .replaceAll('../../runtimes/agent/config/', './config/')
         .replaceAll('./AgentTokens.js', './lib/AgentTokens.js');
     if (from === '../../transports/routes/agents/index.js') code = code
         .replaceAll('../../../runtimes/agent/config/models.js', '../../../core/agent/config/models.js')

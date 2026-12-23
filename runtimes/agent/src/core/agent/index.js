@@ -2,17 +2,18 @@
 
 import randomcolor from 'randomcolor';
 import path from 'path';
+import { agentPaths } from './config/paths.js';
 import * as fsPromises from 'fs/promises';
 import { existsSync } from 'fs';
 import EventEmitter from 'eventemitter2';
-import { DefaultPackageManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { SettingsManager } from '@earendil-works/pi-coding-agent';
 import { generateUUID } from '../../utils/id.js';
 import { createLogger } from '../../utils/log.js';
 import { writePrivateJson } from '../../utils/private-file.js';
 import Agent, { AGENT_STATUS_CODES, LOCAL_PROVIDER_DEFAULTS, sanitizeAgentData, AGENT_SESSION_MODES } from './Agent.js';
 import { createCanvasTools } from './tools/index.js';
 import { createCodingTools } from '@earendil-works/pi-coding-agent';
-import { loadAgentRuntimeConfig, materializeAgentRuntimeFiles, parseSkillMarkdown, sanitizeSkillName } from './files.js';
+import { loadAgentRuntimeConfig, materializeAgentRuntimeFiles, sanitizeSkillName } from './config/files.js';
 import { validateAgentProvider } from './validation.js';
 import { mintAgentToken, hashToken, normalizeAgentPermissions, verifyAgentTokenValue } from './lib/AgentTokens.js';
 import { buildAgentRuntimeEnv, persistAgentRuntimeEnv, loadAgentRuntimeEnv, removeAgentRuntimeEnv } from './runtime-env.js';
@@ -20,16 +21,6 @@ import { buildAgentRuntimeEnv, persistAgentRuntimeEnv, loadAgentRuntimeEnv, remo
 const logger = createLogger('agents');
 
 const DEFAULT_HOST = 'canvas.local';
-const AGENT_CONFIG_FILENAME = 'agent.json';
-
-const AGENT_DIRECTORIES = {
-    runtime: 'runtime',
-    home: 'home',
-    db: 'db',
-    log: 'log',
-    config: 'config',
-};
-
 const DEFAULT_AGENT_CONFIG = {
     id: null,
     name: null,
@@ -39,7 +30,7 @@ const DEFAULT_AGENT_CONFIG = {
     color: null,
     description: '',
     llmProvider: 'anthropic',
-    model: 'claude-sonnet-4-20250514',
+    model: 'claude-sonnet-4-6',
     created: null,
     updated: null,
     // Binding of the agent principal to a workspace / workspace path / context.
@@ -58,7 +49,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 // Normalize a binding base path: absolute, posix-normalized, no traversal, no
 // trailing slash (except root). Throws on escape attempts.
-export function normalizeBindingPath(value) {
+function normalizeBindingPath(value) {
     const raw = String(value ?? '/').trim() || '/';
     const withRoot = raw.startsWith('/') ? raw : `/${raw}`;
     const normalized = path.posix.normalize(withRoot);
@@ -263,10 +254,10 @@ class Agents extends EventEmitter {
 
         // The owner's configured agents root (default {user.home}/Agents), so a
         // personal instance can keep its agents in ~/Agents.
-        const agentDir = options.agentPath || path.join(this.#userAgentsPath(owner, ownerEmail), slug);
+        const agentDir = options.workspaceInfo?.rootPath || options.agentPath || path.join(this.#userAgentsPath(owner, ownerEmail), slug);
 
         const agentConfig = this.#mergeAgentConfig(DEFAULT_AGENT_CONFIG.config, options.config || {});
-        const configPath = path.join(agentDir, AGENT_DIRECTORIES.config, AGENT_CONFIG_FILENAME);
+        const configPath = agentPaths(agentDir).config;
         const configData = {
             ...DEFAULT_AGENT_CONFIG,
             id: agentId,
@@ -289,28 +280,29 @@ class Agents extends EventEmitter {
 
         if (!options.deferProviderValidation) await validateAgentProvider(configData);
 
-        if (existsSync(agentDir)) {
-            logger.warn(`Agent directory already exists: ${agentDir}`);
-        }
-
         await fsPromises.mkdir(agentDir, { recursive: true });
-        for (const subdir of Object.values(AGENT_DIRECTORIES)) {
-            await fsPromises.mkdir(path.join(agentDir, subdir), { recursive: true });
+        if (await fsPromises.realpath(agentDir) !== agentDir) throw new Error('Agent directory must be a canonical path');
+        const state = agentPaths(agentDir).state;
+        if (options.agentPath) {
+            if (await fsPromises.realpath(state) !== state) throw new Error('Unsafe agent state directory');
+        } else {
+            await fsPromises.mkdir(state, { mode: 0o700 });
         }
+        await fsPromises.mkdir(agentPaths(agentDir).runtime, { mode: 0o700 });
 
         await writePrivateJson(configPath, configData);
         await materializeAgentRuntimeFiles(agentDir, configData);
         logger.debug(`Agent config written: ${configPath}`);
 
         // Write models.json for local providers (ollama, lm-studio, vllm)
-        await this.#writeModelsConfig(path.join(agentDir, AGENT_DIRECTORIES.runtime), {
+        await this.#writeModelsConfig(agentPaths(agentDir).runtime, {
             llmProvider: configData.llmProvider,
             model: configData.model,
             baseUrl: agentConfig.baseUrl,
             apiKey: agentConfig.apiKey,
         });
 
-        const indexEntry = { ...configData, status: AGENT_STATUS_CODES.AVAILABLE, lastAccessed: null };
+        const indexEntry = { ...configData, ownsRoot: !options.workspaceInfo && !options.agentPath, status: AGENT_STATUS_CODES.AVAILABLE, lastAccessed: null };
         const indexKey = constructAgentIndexKey(owner, agentId);
         this.#indexStore.set(indexKey, indexEntry);
         this.#nameIndex.set(`${owner}@${host}:${slug}`, agentId);
@@ -318,12 +310,11 @@ class Agents extends EventEmitter {
         indexEntry.reference = referenceKey;
 
         // Adopt the agent's working directory as a browsable Canvas workspace.
-        // Runtime credentials and session logs remain outside the git working tree.
         if (this.#workspaceManager && options.workspace !== false) {
             let workspace;
             try {
                 workspace = await this.#workspaceManager.createWorkspace(`agent-${slug}`, owner, {
-                    rootPath: path.join(agentDir, 'home'), layout: 'home',
+                    rootPath: agentDir, layout: 'home',
                     label: `${configData.label} workspace`,
                     metadata: { agentId },
                 });
@@ -340,6 +331,7 @@ class Agents extends EventEmitter {
                 // so a failed provisioning attempt can be retried.
                 if (workspace) await this.#workspaceManager.removeWorkspace(workspace.id, owner, false);
                 await this.delete(owner, agentId, owner, false);
+                await fsPromises.rm(agentPaths(agentDir).state, { recursive: true, force: true });
                 throw error;
             }
         }
@@ -596,7 +588,7 @@ class Agents extends EventEmitter {
             const canvasEnv = await this.#resolveCanvasEnvForStart(entry);
             if (canvasEnv) canvasTools = await createCanvasTools(canvasEnv);
         }
-        const codingTools = createCodingTools(path.join(entry.rootPath, 'home'));
+        const codingTools = createCodingTools(entry.rootPath);
         return {
             tools: [
                 ...codingTools.map((tool) => project(tool, 'coding')),
@@ -875,7 +867,7 @@ class Agents extends EventEmitter {
         try {
             const agent = this.#agents.get(agentId);
             if (agent?.isActive) await agent.stop();
-            if (removeFiles && entry.workspace?.id && this.#workspaceManager) {
+            if (removeFiles && entry.ownsRoot && entry.workspace?.id && this.#workspaceManager) {
                 await this.#workspaceManager.removeWorkspace(entry.workspace.id, owner, false);
             }
             this.#agents.delete(agentId);
@@ -887,7 +879,7 @@ class Agents extends EventEmitter {
             this.#referenceIndex.delete(constructAgentReference(owner, entry.name.toLowerCase(), host));
 
             if (removeFiles && entry.rootPath && existsSync(entry.rootPath)) {
-                await fsPromises.rm(entry.rootPath, { recursive: true, force: true });
+                await fsPromises.rm(entry.ownsRoot ? entry.rootPath : agentPaths(entry.rootPath).state, { recursive: true, force: true });
             }
 
             this.emit('agent.deleted', { agentId, userId: owner, agentName: entry.name, requestingUserId });
@@ -952,7 +944,7 @@ class Agents extends EventEmitter {
         await writePrivateJson(entry.configPath, updated);
         await materializeAgentRuntimeFiles(entry.rootPath, updated);
 
-        await this.#writeModelsConfig(path.join(entry.rootPath, AGENT_DIRECTORIES.runtime), {
+        await this.#writeModelsConfig(agentPaths(entry.rootPath).runtime, {
             llmProvider: updated.llmProvider,
             model: updated.model,
             baseUrl: updated.config?.baseUrl,
@@ -1236,6 +1228,10 @@ class Agents extends EventEmitter {
     async #loadConfig(configPath) {
         const raw = await fsPromises.readFile(configPath, 'utf8');
         const config = JSON.parse(raw);
+        if (agentPaths(config.rootPath).config !== configPath ||
+            (config.workspace && config.workspace.rootPath !== config.rootPath)) {
+            throw new Error('Agent configuration must belong to its workspace root');
+        }
         return loadAgentRuntimeConfig(config.rootPath, config);
     }
 
@@ -1284,74 +1280,40 @@ class Agents extends EventEmitter {
             || updates.config !== undefined;
     }
 
+    // Package resolution can run npm and git. The hub records sources in
+    // private settings and leaves resolution to Pi inside the sandbox.
     #settingsManager(agent) {
-        return SettingsManager.create(
-            path.join(agent.rootPath, AGENT_DIRECTORIES.home),
-            path.join(agent.rootPath, AGENT_DIRECTORIES.home, '.pi')
-        );
-    }
-
-    #packageManager(agent, settingsManager = this.#settingsManager(agent)) {
-        return new DefaultPackageManager({
-            cwd: path.join(agent.rootPath, AGENT_DIRECTORIES.home),
-            agentDir: path.join(agent.rootPath, AGENT_DIRECTORIES.home, '.pi'),
-            settingsManager,
-        });
+        const { state, pi } = agentPaths(agent.rootPath);
+        return SettingsManager.create(state, pi);
     }
 
     #isPackageSource(value) {
         return typeof value === 'string' && /^(npm|git):/.test(value.trim());
     }
 
-    async #listAgentSkills(agent) {
-        const packageSkills = [];
-        const settingsManager = this.#settingsManager(agent);
-        const packageManager = this.#packageManager(agent, settingsManager);
-        const configuredPackages = packageManager.listConfiguredPackages();
-        const resolved = await packageManager.resolve();
-
-        for (const entry of resolved.skills) {
-            if (!entry.enabled || entry.metadata.origin !== 'package') continue;
-            const raw = await fsPromises.readFile(entry.path, 'utf8').catch(() => null);
-            if (!raw) continue;
-            const parsed = parseSkillMarkdown(raw, path.basename(path.dirname(entry.path)));
-            packageSkills.push({
-                ...parsed,
-                source: entry.metadata.source,
-                package: true,
-                path: entry.path,
-            });
-        }
-
+    #listAgentSkills(agent) {
+        const packages = this.#settingsManager(agent).getPackages();
         return [
             ...(agent.agentConfig.skills || []),
-            ...packageSkills,
-            ...configuredPackages
-                .filter((pkg) => !packageSkills.some((skill) => skill.source === pkg.source))
-                .map((pkg) => ({
-                    name: pkg.source,
-                    description: pkg.installedPath ? 'Installed package' : 'Configured package',
-                    content: '',
-                    source: pkg.source,
-                    package: true,
-                    installedPath: pkg.installedPath,
-                })),
+            ...packages.map(source => ({
+                name: source, description: 'Configured package', content: '', source, package: true,
+            })),
         ];
     }
 
     async #installSkillPackage(agent, source) {
-        const settingsManager = this.#settingsManager(agent);
-        const packageManager = this.#packageManager(agent, settingsManager);
-        await packageManager.installAndPersist(source);
-        await settingsManager.flush();
+        if (!this.#isPackageSource(source)) throw new Error('Skill source must start with npm: or git:');
+        const settings = this.#settingsManager(agent);
+        settings.setPackages([...new Set([...settings.getPackages(), source])]);
+        await settings.flush();
     }
 
     async #removeSkillPackage(agent, source) {
-        const settingsManager = this.#settingsManager(agent);
-        const packageManager = this.#packageManager(agent, settingsManager);
-        const removed = await packageManager.removeAndPersist(source);
-        await settingsManager.flush();
-        if (!removed) throw new Error(`Skill package not found: ${source}`);
+        const settings = this.#settingsManager(agent);
+        const packages = settings.getPackages();
+        if (!packages.includes(source)) throw new Error(`Skill package not found: ${source}`);
+        settings.setPackages(packages.filter(value => value !== source));
+        await settings.flush();
     }
 
     #normalizeSkill(skill = {}) {
@@ -1502,4 +1464,3 @@ class Agents extends EventEmitter {
 }
 
 export default Agents;
-export { AGENT_STATUS_CODES, AGENT_DIRECTORIES };

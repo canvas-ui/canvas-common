@@ -1,10 +1,11 @@
 'use strict';
 
 import path from 'path';
+import { agentPaths } from './paths.js';
 import * as fsPromises from 'fs/promises';
 import { existsSync } from 'fs';
 
-export const AGENT_RUNTIME_FILES = {
+const AGENT_RUNTIME_FILES = {
     context: 'AGENTS.md',
     system: 'SYSTEM.md',
     appendSystem: 'APPEND_SYSTEM.md',
@@ -15,7 +16,7 @@ export const AGENT_RUNTIME_FILES = {
 
 // Server-managed skill materialized for bound agents (see setAccess). Kept out
 // of user config on read-back — it follows the binding, not the skills list.
-export const CANVAS_SKILL_NAME = 'canvas-tools';
+const CANVAS_SKILL_NAME = 'canvas-tools';
 
 const CANVAS_SKILL = {
     name: CANVAS_SKILL_NAME,
@@ -75,13 +76,9 @@ const CANVAS_SKILL = {
         '- "File this link" → `canvas_document_add { "connection": "home", "schema": "link", "data": { "uri": "https://example.com", "label": "Example", "tags": ["music"] }, "path": "/music", "createPath": true }`',
         '- Missing destination paths are created by default. Set createPath: false to require an existing path (404 and no insertion if missing). Inserts never silently fall back to root.',
         '',
-        'Use the installed Canvas tools. A shell CLI or runtime/canvas.env is not guaranteed to be installed.',
+        'Shell and coding tools work in your persistent home workspace. Use Canvas tools for indexed documents and other connected workspaces.',
     ].join('\n'),
 };
-
-function getRuntimePath(rootPath) {
-    return path.join(rootPath, 'home', '.pi');
-}
 
 function normalizeText(value) {
     if (typeof value !== 'string') return '';
@@ -124,7 +121,7 @@ async function syncOptionalFile(filePath, value) {
     await fsPromises.writeFile(filePath, content);
 }
 
-export function parseSkillMarkdown(raw, fallbackName) {
+function parseSkillMarkdown(raw, fallbackName) {
     const trimmed = raw.trim();
     const match = trimmed.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
     if (!match) {
@@ -175,10 +172,7 @@ function buildSkillMarkdown(skill) {
 }
 
 async function readSkills(rootPath) {
-    let skillsPath = path.join(getRuntimePath(rootPath), AGENT_RUNTIME_FILES.skillsDir);
-    if (!existsSync(skillsPath) && !existsSync(path.join(getRuntimePath(rootPath), '.canvas-migrated'))) {
-        skillsPath = path.join(rootPath, 'runtime', AGENT_RUNTIME_FILES.skillsDir);
-    }
+    const skillsPath = path.join(agentPaths(rootPath).pi, AGENT_RUNTIME_FILES.skillsDir);
     if (!existsSync(skillsPath)) return null;
 
     const entries = await fsPromises.readdir(skillsPath, { withFileTypes: true });
@@ -196,7 +190,7 @@ async function readSkills(rootPath) {
 }
 
 async function syncSkills(rootPath, skills) {
-    const skillsPath = path.join(getRuntimePath(rootPath), AGENT_RUNTIME_FILES.skillsDir);
+    const skillsPath = path.join(agentPaths(rootPath).pi, AGENT_RUNTIME_FILES.skillsDir);
     if (!Array.isArray(skills) || skills.length === 0) {
         if (existsSync(skillsPath)) await fsPromises.rm(skillsPath, { recursive: true, force: true });
         return;
@@ -224,10 +218,8 @@ async function syncSkills(rootPath, skills) {
 }
 
 export async function loadAgentRuntimeConfig(rootPath, config) {
-    const runtimePath = getRuntimePath(rootPath);
-    const migrated = existsSync(path.join(runtimePath, '.canvas-migrated'));
-    const instruction = async (name) => await readOptionalFile(path.join(runtimePath, name))
-        ?? (migrated ? null : await readOptionalFile(path.join(rootPath, 'runtime', name)));
+    const runtimePath = agentPaths(rootPath).pi;
+    const instruction = (name) => readOptionalFile(path.join(runtimePath, name));
     const baseConfig = config?.config || {};
     const prompts = { ...(baseConfig.prompts || {}) };
 
@@ -261,7 +253,7 @@ export async function loadAgentRuntimeConfig(rootPath, config) {
 }
 
 export async function materializeAgentRuntimeFiles(rootPath, config) {
-    const runtimePath = getRuntimePath(rootPath);
+    const runtimePath = agentPaths(rootPath).pi;
     const agentConfig = config?.config || {};
     const prompts = agentConfig.prompts || {};
 
@@ -277,19 +269,4 @@ export async function materializeAgentRuntimeFiles(rootPath, config) {
         ...(config?.access ? [CANVAS_SKILL] : []),
     ];
     await syncSkills(rootPath, skills);
-}
-
-// Copy legacy resources once, preserving any files supplied by a cloned repo.
-export async function migrateAgentRuntimeFiles(rootPath) {
-    const destination = getRuntimePath(rootPath);
-    const marker = path.join(destination, '.canvas-migrated');
-    if (existsSync(marker)) return;
-    await fsPromises.mkdir(destination, { recursive: true });
-    for (const name of [...Object.values(AGENT_RUNTIME_FILES).filter(name => name !== 'SKILL.md'), 'settings.json']) {
-        const source = path.join(rootPath, 'runtime', name);
-        const target = path.join(destination, name);
-        if (!existsSync(source) || existsSync(target)) continue;
-        await fsPromises.cp(source, target, { recursive: true, force: false, errorOnExist: false });
-    }
-    await fsPromises.writeFile(marker, '1\n');
 }

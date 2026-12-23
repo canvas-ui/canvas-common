@@ -28,6 +28,9 @@ const DAV_METHODS = ['GET', 'HEAD', 'PUT', 'DELETE', 'PROPFIND', 'PROPPATCH', 'M
  *   `x-canvas-dav-prefix` (a runtime behind a hub that forwards to it).
  */
 export default async function webdavRoutes(fastify, { identify = null, forward = null, trustPrefixHeader = false } = {}) {
+  for (const method of DAV_METHODS) {
+    if (!fastify.supportedMethods.includes(method)) fastify.addHttpMethod(method, { hasBody: true });
+  }
   // ── WebDAV handler wired to workspace resolution ────────────────────────
 
   const handler = new WebDAVHandler(async (userId, workspace) => {

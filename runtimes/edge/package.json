@@ -1,6 +1,6 @@
 {
   "name": "@augmentd-labs/canvas-edge",
-  "version": "0.8.14",
+  "version": "0.8.15",
   "description": "Canvas device runtime: folder mirrors, read-only folder shares (canvas-stored) and the edge tunnel client",
   "license": "AGPL-3.0-or-later",
   "type": "module",
@@ -27,7 +27,7 @@
   "dependencies": {
     "@augmentd-labs/canvas-protocol": "workspace:*",
     "canvas-stored": "github:canvas-ui/canvas-stored#main",
-    "fastify": "^4.29.1",
+    "fastify": "^5.12.10",
     "pino": "^10.3.1",
     "socket.io-client": "^4.8.3",
     "@augmentd-labs/canvas-api-client": "workspace:*"

@@ -6,7 +6,7 @@ import Conf from 'conf';
 import lockfile from 'proper-lockfile';
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
-import socketIO from 'fastify-socket.io';
+import { Server } from 'socket.io';
 import staticFiles from '@fastify/static';
 import Agents from '../core/agent/index.js';
 import Voice from '../services/voice/src/index.js';
@@ -44,6 +44,7 @@ export async function createAgentHost({ root, name, model, ollamaUrl, voice = {}
     root = fs.realpathSync(root);
     const state = path.join(root, '.agent');
     fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+    if (fs.realpathSync(state) !== state) throw new Error('Unsafe agent state directory');
     const runtimeFile = path.join(state, 'runtime.json');
     let config = readJson(runtimeFile);
     if (!config) {
@@ -78,7 +79,7 @@ export async function createAgentHost({ root, name, model, ollamaUrl, voice = {}
     const existing = readJson(agentConfigPath);
     if (existing && !index.has(`${user.id}/${existing.id}`)) {
         if (existing.owner !== user.id || (config.agentId && existing.id !== config.agentId)) throw new Error('Existing agent identity does not match runtime configuration');
-        const adopted = { ...existing, rootPath: state, configPath: agentConfigPath, workspace: null, access: null,
+        const adopted = { ...existing, rootPath: root, configPath: agentConfigPath, workspace: null, access: null,
             config: { ...existing.config, workingDirectory: root } };
         privateJson(agentConfigPath, adopted);
         index.set(`${user.id}/${existing.id}`, adopted);
@@ -87,7 +88,7 @@ export async function createAgentHost({ root, name, model, ollamaUrl, voice = {}
     const agents = new Agents({ defaultRootPath: state, indexStore: index, users });
     await agents.initialize();
     if (!config.agentId) {
-        const agent = await agents.create(user.id, config.name, { agentPath: state, workspace: false,
+        const agent = await agents.create(user.id, config.name, { agentPath: root, workspace: false,
             llmProvider: 'ollama', model: config.model, deferProviderValidation: true,
             config: { baseUrl: config.ollamaUrl, workingDirectory: root } });
         config.agentId = agent.id;
@@ -97,9 +98,11 @@ export async function createAgentHost({ root, name, model, ollamaUrl, voice = {}
     }
     privateJson(runtimeFile, config);
     const https = httpsOptions(config.tls);
-    const app = Fastify({ logger, bodyLimit: 1024 * 1024 * 1024, ignoreTrailingSlash: true, ...(https ? { https } : {}) });
+    const app = Fastify({ ...(logger?.child ? { loggerInstance: logger } : { logger }), bodyLimit: 1024 * 1024 * 1024, routerOptions: { ignoreTrailingSlash: true }, ...(https ? { https } : {}) });
     await app.register(multipart, { limits: { fileSize: 1024 * 1024 * 1024 } });
-    await app.register(socketIO, { transports: ['websocket'], maxHttpBufferSize: 1024 * 1024 });
+    app.decorate('io', new Server(app.server, { transports: ['websocket'], maxHttpBufferSize: 1024 * 1024 }));
+    app.addHook('preClose', async () => { app.io.local.disconnectSockets(true); });
+    app.addHook('onClose', async () => { await app.io.close(); });
     for (const [key, value] of Object.entries({ users, agents, voice: new Voice(config.voice) })) app.decorate(key, value);
     const authenticate = async (request, reply) => {
         const value = request.headers.authorization?.replace(/^Bearer /, '');

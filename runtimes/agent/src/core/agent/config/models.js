@@ -1,4 +1,4 @@
-import { getModels } from '@earendil-works/pi-ai';
+import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 
 const BASE_URLS = {
     anthropic: 'https://api.anthropic.com', openai: 'https://api.openai.com/v1',
@@ -24,7 +24,7 @@ export async function discoverAgentModels({ provider, apiKey, baseUrl }, { fetch
         headers['anthropic-version'] = '2023-06-01';
     } else if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     const endpoint = `${base}${['anthropic', 'openai'].includes(provider) && !/\/v\d+$/.test(base) ? '/v1' : ''}/models`;
-    const catalogue = new Map(getModels(provider).map(model => [model.id, model]));
+    const catalogue = new Map(getBuiltinModels(provider).map(model => [model.id, model]));
     const rows = new Map();
     let cursor;
     const seen = new Set();
@@ -64,11 +64,11 @@ const PROVIDER_APIS = {
 
 /** Make a live, account-visible model usable by sessions and session restoration. */
 export async function resolveAgentModel(registry, { provider, modelId, baseUrl, apiKey, parameters = {} }, dependencies = {}) {
-    const registered = registry.find(provider, modelId);
+    const registered = registry.getModel(provider, modelId);
     if (registered) return registered;
     const api = PROVIDER_APIS[provider];
     if (!api) throw new Error(`Unsupported model provider: ${provider}`);
-    const credential = apiKey || await registry.getApiKeyForProvider(provider);
+    const credential = apiKey || (await registry.getAuth(provider))?.auth.apiKey;
     const models = await discoverAgentModels({ provider, baseUrl, apiKey: credential }, dependencies);
     const discovered = models.find(model => model.id === modelId);
     if (!discovered) throw new Error(`Model "${modelId}" is not available from ${provider}`);
@@ -86,7 +86,7 @@ export async function resolveAgentModel(registry, { provider, modelId, baseUrl, 
         api, baseUrl: definition.baseUrl, apiKey: credential || provider,
         // registerProvider replaces this provider's list; retain existing model
         // definitions so session restoration can still resolve them.
-        models: [...registry.getAll().filter(model => model.provider === provider), definition],
+        models: [...registry.getModels(provider), definition],
     });
-    return registry.find(provider, modelId);
+    return registry.getModel(provider, modelId);
 }

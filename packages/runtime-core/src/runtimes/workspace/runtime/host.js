@@ -8,9 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
-import Fastify from 'fastify';
+import Fastify, { LogController } from 'fastify';
 import jwt from '@fastify/jwt';
-import socketIO from 'fastify-socket.io';
+import { attachSocketIO } from '../../../transports/socket-io.js';
 import staticFiles from '@fastify/static';
 import Jim from '../../../utils/jim/index.js';
 import SingleWorkspaceManager from './SingleWorkspaceManager.js';
@@ -100,11 +100,11 @@ export async function createWorkspaceHost({ root, name, ownerId = null, inferd =
 
   const policyListeners = new Set();
   const https = httpsOptions(config.tls);
-  const app = Fastify({ logger, disableRequestLogging: !requestLogging, bodyLimit: 1024 * 1024 * 1024, ignoreTrailingSlash: true, ...(https ? { https } : {}) });
+  const app = Fastify({ ...(logger?.child ? { loggerInstance: logger } : { logger }), logController: new LogController({ disableRequestLogging: !requestLogging }), bodyLimit: 1024 * 1024 * 1024, routerOptions: { ignoreTrailingSlash: true }, ...(https ? { https } : {}) });
   installResponseCompression(app);
   const mcp = installMcp(app);
   await app.register(jwt, { secret: config.jwtSecret });
-  await app.register(socketIO, { transports: ['websocket'], maxHttpBufferSize: 1024 * 1024 });
+  attachSocketIO(app, { transports: ['websocket'], maxHttpBufferSize: 1024 * 1024 });
   mcp.attachSocketIo(app.io);
   for (const [key, value] of Object.entries({ users, workspaceManager, contextManager,
     authService: { verifyApiToken: async value => equals(value, config.token) ? { userId: user.id } : null },

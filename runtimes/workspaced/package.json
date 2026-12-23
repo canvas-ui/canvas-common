@@ -1,6 +1,6 @@
 {
   "name": "@augmentd-labs/canvas-workspaced",
-  "version": "0.1.109",
+  "version": "0.1.110",
   "type": "module",
   "description": "Canvas workspace runtime with outbound hub registration",
   "license": "AGPL-3.0-or-later",
@@ -24,7 +24,7 @@
   "dependencies": {
     "@augmentd-labs/canvas-runtime-core": "workspace:*",
     "proper-lockfile": "^4.1.2",
-    "@canvas-local/undici": "npm:undici@^6.21.3",
+    "@canvas-local/undici": "npm:undici@^6.29.2",
     "engine.io-client": "^6.6.6",
     "socket.io-client": "^4.8.3"
   },

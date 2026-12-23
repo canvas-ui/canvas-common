@@ -1,9 +1,9 @@
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import Agent from './Agent.js';
+import Agent, { sandboxWorker } from '../Agent.js';
 
 // One worker owns one agent. A supervisor may restart it independently of Canvas.
-export function createWorkerServer({ token, createAgent = (options) => new Agent(options) }) {
+export function createWorkerServer({ token, sandbox = false, createAgent = (options) => new Agent(options) }) {
     if (!token) throw new Error('CANVAS_WORKER_TOKEN is required');
     let agent;
     const server = http.createServer(async (req, res) => {
@@ -22,8 +22,9 @@ export function createWorkerServer({ token, createAgent = (options) => new Agent
             const data = JSON.parse(body || '{}');
             if (req.url === '/start') {
                 await agent?.stop();
+                if (!sandbox) data.config.config = { ...data.config.config, runtime: { type: 'process' } };
                 agent = createAgent({ rootPath: data.rootPath, config: data.config });
-                await agent.start({ canvasEnv: data.canvasEnv, localWorker: true });
+                await agent.start({ canvasEnv: data.canvasEnv, [sandboxWorker]: sandbox });
                 res.setHeader('Content-Type', 'application/json');
                 res.end(JSON.stringify({ context: agent.getSessionContext() }));
             } else if (!agent) {
@@ -55,11 +56,11 @@ export function createWorkerServer({ token, createAgent = (options) => new Agent
     return server;
 }
 
-export function startWorker() {
-    const server = createWorkerServer({ token: process.env.CANVAS_WORKER_TOKEN });
+export function startWorker({ sandbox = false } = {}) {
+    const server = createWorkerServer({ token: process.env.CANVAS_WORKER_TOKEN, sandbox });
     server.listen(Number(process.env.CANVAS_WORKER_PORT || 0), process.env.CANVAS_WORKER_HOST || '127.0.0.1', () => {
         const port = server.address().port;
-        if (process.send) process.send({ port });
+        if (sandbox) process.send({ port });
         else console.log(`Canvas agent worker listening on port ${port}`);
     });
     for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {

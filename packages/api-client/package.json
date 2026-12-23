@@ -1,6 +1,6 @@
 {
   "name": "@augmentd-labs/canvas-api-client",
-  "version": "0.4.7",
+  "version": "0.4.8",
   "description": "Fetch-based Canvas REST client over @augmentd-labs/canvas-protocol",
   "license": "AGPL-3.0-or-later",
   "type": "module",
@@ -28,9 +28,9 @@
   },
   "dependencies": {
     "@augmentd-labs/canvas-protocol": "workspace:*",
-    "undici": "^6.21.3",
     "engine.io-client": "^6.6.6",
-    "socket.io-client": "^4.8.3"
+    "socket.io-client": "^4.8.3",
+    "undici": "^6.29.2"
   },
   "repository": {
     "type": "git",

@@ -1,15 +1,18 @@
 'use strict';
 
 import path from 'path';
-import { writeFile, readFile, access, unlink } from 'fs/promises';
+import { agentPaths } from './config/paths.js';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { mkdir, writeFile, readFile, access, unlink } from 'fs/promises';
 import EventEmitter from 'eventemitter2';
 import {
     createAgentSession,
-    AuthStorage,
-    ModelRegistry,
+    ModelRuntime,
     SessionManager,
     createCodingTools,
+    createBashToolDefinition,
 } from '@earendil-works/pi-coding-agent';
+import { shellOperations } from './runtime/sandbox.js';
 import { installViewContext } from './view-context.js';
 import { configureGeneration } from './config/generation.js';
 import { resolveAgentModel } from './config/models.js';
@@ -17,8 +20,7 @@ import { resolveAgentModel } from './config/models.js';
 import { createLogger } from '../../utils/log.js';
 import { writePrivateJson } from '../../utils/private-file.js';
 import { createCanvasTools } from './tools/index.js';
-import { createWorkerSession } from './worker-session.js';
-import { migrateAgentRuntimeFiles } from './files.js';
+import { createWorkerSession } from './runtime/worker-session.js';
 
 export const AGENT_STATUS_CODES = {
     AVAILABLE: 'available',
@@ -32,12 +34,8 @@ export const AGENT_STATUS_CODES = {
 
 const logger = createLogger('agent');
 
-// Env vars → provider names as pi-ai expects them
-export const PROVIDER_ENV_KEYS = {
-    anthropic: 'ANTHROPIC_API_KEY',
-    openai: 'OPENAI_API_KEY',
-    google: 'GEMINI_API_KEY',
-};
+// A serialized option or agent config cannot opt into executing Pi in the caller.
+export const sandboxWorker = Symbol('sandboxWorker');
 
 // Local OpenAI-compatible providers: defaults for auto-generating models.json
 export const LOCAL_PROVIDER_DEFAULTS = {
@@ -75,10 +73,6 @@ export function sanitizeAgentData(value) {
             .filter(([key]) => key !== 'apiKey')
             .map(([key, entry]) => [key, sanitizeAgentData(entry)])
     );
-}
-
-function getAgentSessionDir(agentDir) {
-    return path.join(agentDir, 'sessions');
 }
 
 function normalizeSessionMode(mode) {
@@ -125,9 +119,12 @@ async function persistSessionManager(sessionManager) {
     const header = sessionManager.getHeader();
     if (!sessionFile || !header) return;
 
+    const directory = path.dirname(sessionFile);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    if (realpathSync(directory) !== directory) throw new Error('Unsafe agent sessions directory');
     const entries = sessionManager.getEntries();
     const content = [header, ...entries].map((entry) => JSON.stringify(entry)).join('\n');
-    await writeFile(sessionFile, `${content}\n`);
+    await writeFile(sessionFile, `${content}\n`, { mode: 0o600 });
 }
 
 function resolveSessionInfo(sessions, sessionIdentifier) {
@@ -196,17 +193,24 @@ class Agent extends EventEmitter {
     get isActive()    { return this.#status === AGENT_STATUS_CODES.ACTIVE; }
     get isProcessing(){ return Boolean(this.#session?.isStreaming); }
     get session()     { return this.#session; }
-    get sessionConfig() { return normalizeSessionConfig(this.agentConfig?.session); }
+    get sessionConfig() {
+        const config = normalizeSessionConfig(this.agentConfig.session);
+        for (const file of [config.path, config.experimentalPath]) {
+            if (file && (path.dirname(file) !== this.#sessionDir() || !file.endsWith('.jsonl'))) {
+                throw new Error('Agent session must be a JSONL file in its sessions directory');
+            }
+        }
+        return config;
+    }
 
-    #homePath()    { return this.agentConfig.workingDirectory || path.join(this.#rootPath, 'home'); }
-    #runtimePath() { return path.join(this.#rootPath, 'runtime'); }
-    #sessionDir() { return getAgentSessionDir(this.#runtimePath()); }
+    #runtimePath() { return agentPaths(this.#rootPath).runtime; }
+    #sessionDir() { return agentPaths(this.#rootPath).sessions; }
     async #resolveExperimentalPath(sessionConfig = this.sessionConfig) {
         if (sessionConfig.experimentalPath) {
             return sessionConfig.experimentalPath;
         }
 
-        const sessionManager = SessionManager.create(this.#homePath(), this.#sessionDir());
+        const sessionManager = SessionManager.create(this.#rootPath, this.#sessionDir());
         sessionManager.appendSessionInfo('Experimental');
         await persistSessionManager(sessionManager);
         return sessionManager.getSessionFile();
@@ -214,12 +218,16 @@ class Agent extends EventEmitter {
 
     #sessionManager(config = this.sessionConfig) {
         if (config.mode === AGENT_SESSION_MODES.INCOGNITO) {
-            return SessionManager.inMemory(this.#homePath());
+            return SessionManager.inMemory(this.#rootPath);
         }
         if (config.path) {
-            return SessionManager.open(config.path, this.#sessionDir(), this.#homePath());
+            const stat = lstatSync(config.path);
+            if (!stat.isFile() || stat.nlink !== 1 || realpathSync(config.path) !== config.path) {
+                throw new Error('Unsafe agent session file');
+            }
+            return SessionManager.open(config.path, this.#sessionDir(), this.#rootPath);
         }
-        return SessionManager.continueRecent(this.#homePath(), this.#sessionDir());
+        return SessionManager.continueRecent(this.#rootPath, this.#sessionDir());
     }
 
     /**
@@ -235,11 +243,24 @@ class Agent extends EventEmitter {
         if (this.isActive) return this;
 
         try {
-            const execution = this.agentConfig.runtime?.type || 'in-process';
-            if (!['in-process', 'process', 'remote'].includes(execution)) throw new Error(`Unknown runtime type: ${execution}`);
-            if (!options.localWorker && execution !== 'in-process') {
+            const execution = this.agentConfig.runtime?.type ?? 'process';
+            if (!['process', 'remote'].includes(execution)) throw new Error(`Unknown runtime type: ${execution}`);
+            if (!options[sandboxWorker]) {
+                if (this.workspace && this.workspace.rootPath !== this.#rootPath) {
+                    throw new Error('Agent root must match its workspace directory');
+                }
+                const { state, runtime } = agentPaths(this.#rootPath);
+                if (realpathSync(state) !== state || realpathSync(runtime) !== runtime) {
+                    throw new Error('Unsafe agent state directory');
+                }
+                let sessionFile;
+                if (execution === 'process' && this.sessionConfig.mode !== AGENT_SESSION_MODES.INCOGNITO) {
+                    const manager = this.#sessionManager();
+                    sessionFile = manager.getSessionFile();
+                    if (!existsSync(sessionFile)) await persistSessionManager(manager);
+                }
                 const canvasEnv = options.canvasEnv !== undefined ? options.canvasEnv : await this.#canvasEnvResolver?.();
-                const { session } = await createWorkerSession({ rootPath: this.#rootPath, config: this.#config, canvasEnv, onExit: () => {
+                const { session } = await createWorkerSession({ sessionFile, rootPath: this.#rootPath, config: this.#config, canvasEnv, onExit: () => {
                     this.#status = AGENT_STATUS_CODES.ERROR;
                     this.emit('status.changed', { id: this.id, status: this.#status });
                 } });
@@ -248,22 +269,8 @@ class Agent extends EventEmitter {
                 this.emit('status.changed', { id: this.id, status: this.#status });
                 return this;
             }
-            await migrateAgentRuntimeFiles(this.#rootPath);
             const runtimePath = this.#runtimePath();
-            const authStorage = AuthStorage.create(path.join(runtimePath, 'auth.json'));
-
-            // Inject env API keys at runtime (not persisted in auth.json)
-            for (const [provider, envVar] of Object.entries(PROVIDER_ENV_KEYS)) {
-                if (process.env[envVar]) {
-                    authStorage.setRuntimeApiKey(provider, process.env[envVar]);
-                }
-            }
-
-            // Per-agent API key from agent.json config overrides env (for built-in providers)
             const storedApiKey = this.agentConfig?.apiKey;
-            if (storedApiKey) {
-                authStorage.setRuntimeApiKey(this.llmProvider, storedApiKey);
-            }
 
             // For local providers, ensure models.json exists (first-time auto-generation).
             // models.json is the SDK's native format for custom/local providers.
@@ -274,13 +281,16 @@ class Agent extends EventEmitter {
                 await this.#ensureLocalModelsConfig(modelsJsonPath, localDefaults);
             }
 
-            // ModelRegistry reads models.json — handles local providers, compat, per-provider apiKeys.
-            const modelRegistry = ModelRegistry.create(authStorage, modelsJsonPath);
-            if (modelRegistry.getError()) {
-                logger.warn(`models.json parse error for agent ${this.id}: ${modelRegistry.getError()}`);
+            const modelRuntime = await ModelRuntime.create({
+                authPath: path.join(runtimePath, 'auth.json'),
+                modelsPath: modelsJsonPath,
+            });
+            if (storedApiKey) await modelRuntime.setRuntimeApiKey(this.llmProvider, storedApiKey);
+            if (modelRuntime.getError()) {
+                logger.warn(`models.json parse error for agent ${this.id}: ${modelRuntime.getError()}`);
             }
 
-            const modelObj = await resolveAgentModel(modelRegistry, {
+            const modelObj = await resolveAgentModel(modelRuntime, {
                 provider: this.llmProvider,
                 modelId: this.model,
                 baseUrl: this.agentConfig.baseUrl,
@@ -297,20 +307,22 @@ class Agent extends EventEmitter {
                 canvasEnv = await this.#canvasEnvResolver();
             }
             const canvasTools = canvasEnv && canvasToolsEnabled ? await createCanvasTools(canvasEnv) : [];
-            const codingTools = createCodingTools(this.#homePath());
+            const codingTools = createCodingTools(this.#rootPath);
 
             // pi's `tools` option is an allow/activate list of tool NAMES (built-in
             // ones resolve by name); tool objects go in `customTools`. Passing
             // objects in `tools` silently activates nothing.
             const sessionOptions = {
-                cwd: this.#homePath(),
-                agentDir: path.join(this.#rootPath, 'home', '.pi'),
+                cwd: this.#rootPath,
+                agentDir: agentPaths(this.#rootPath).pi,
                 model: this.agentConfig.baseUrl ? { ...modelObj, baseUrl: this.agentConfig.baseUrl } : modelObj,
-                authStorage,
-                modelRegistry,
+                modelRuntime,
                 sessionManager: this.#sessionManager(),
                 tools: [...codingTools, ...canvasTools].map((tool) => tool.name),
-                customTools: canvasTools,
+                customTools: [
+                    ...canvasTools,
+                    createBashToolDefinition(this.#rootPath, { operations: shellOperations }),
+                ],
             };
             if (canvasTools.length) {
                 logger.debug(`Agent ${this.id}: canvas tools enabled (${canvasTools.map((tool) => tool.name).join(', ')})`);
@@ -514,7 +526,7 @@ class Agent extends EventEmitter {
         const sessionConfig = this.sessionConfig;
         const currentPath = this.getCurrentSessionSelection().path;
         const experimentalPath = sessionConfig.experimentalPath || null;
-        const sessions = await SessionManager.list(this.#homePath(), this.#sessionDir());
+        const sessions = await SessionManager.list(this.#rootPath, this.#sessionDir());
 
         return {
             mode: sessionConfig.mode,
@@ -538,9 +550,9 @@ class Agent extends EventEmitter {
             };
         }
 
-        const sessionManager = SessionManager.create(this.#homePath(), this.#sessionDir());
+        const sessionManager = SessionManager.create(this.#rootPath, this.#sessionDir());
         if (typeof options.name === 'string' && options.name.trim()) {
-            const sessions = await SessionManager.list(this.#homePath(), this.#sessionDir());
+            const sessions = await SessionManager.list(this.#rootPath, this.#sessionDir());
             ensureUniqueSessionSlug(sessions, options.name);
             sessionManager.appendSessionInfo(options.name);
         }
@@ -573,7 +585,7 @@ class Agent extends EventEmitter {
             };
         }
 
-        const sessions = await SessionManager.list(this.#homePath(), this.#sessionDir());
+        const sessions = await SessionManager.list(this.#rootPath, this.#sessionDir());
         const selected = resolveSessionInfo(sessions, options.sessionId);
         if (!selected) {
             throw new Error(`Session not found: ${options.sessionId}`);
@@ -592,12 +604,12 @@ class Agent extends EventEmitter {
             throw new Error('Session name is required');
         }
 
-        const sessions = await SessionManager.list(this.#homePath(), this.#sessionDir());
+        const sessions = await SessionManager.list(this.#rootPath, this.#sessionDir());
         const selected = resolveSessionInfo(sessions, options.sessionId);
         if (!selected) throw new Error(`Session not found: ${options.sessionId}`);
         ensureUniqueSessionSlug(sessions, options.name, selected.id);
 
-        const sessionManager = SessionManager.open(selected.path, this.#sessionDir(), this.#homePath());
+        const sessionManager = SessionManager.open(selected.path, this.#sessionDir(), this.#rootPath);
         sessionManager.appendSessionInfo(options.name.trim());
         await persistSessionManager(sessionManager);
     }
@@ -606,7 +618,7 @@ class Agent extends EventEmitter {
         if (!options.sessionId) throw new Error('Session ID is required');
 
         const sessionConfig = this.sessionConfig;
-        const sessions = await SessionManager.list(this.#homePath(), this.#sessionDir());
+        const sessions = await SessionManager.list(this.#rootPath, this.#sessionDir());
         const selected = resolveSessionInfo(sessions, options.sessionId);
         if (!selected) throw new Error(`Session not found: ${options.sessionId}`);
         if (sessionConfig.experimentalPath && selected.path === sessionConfig.experimentalPath) {

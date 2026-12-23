@@ -1,6 +1,6 @@
 'use strict';
 
-import { LOCAL_PROVIDER_DEFAULTS, PROVIDER_ENV_KEYS } from './Agent.js';
+import { LOCAL_PROVIDER_DEFAULTS } from './Agent.js';
 
 const DEFAULT_PROVIDER_BASE_URLS = {
     anthropic: 'https://api.anthropic.com',
@@ -15,10 +15,6 @@ function trimTrailingSlash(value = '') {
 
 function getProviderBaseUrl(provider, config = {}) {
     return trimTrailingSlash(config.baseUrl || DEFAULT_PROVIDER_BASE_URLS[provider] || '');
-}
-
-function getProviderApiKey(provider, config = {}) {
-    return config.apiKey || process.env[PROVIDER_ENV_KEYS[provider]];
 }
 
 function buildOpenAiLikeModelsUrl(provider, baseUrl) {
@@ -53,7 +49,7 @@ async function probeOpenAiLikeProvider(provider, model, config = {}) {
     const baseUrl = getProviderBaseUrl(provider, config);
     if (!baseUrl) throw new Error(`Missing base URL for provider "${provider}"`);
 
-    const apiKey = getProviderApiKey(provider, config) || LOCAL_PROVIDER_DEFAULTS[provider]?.apiKey;
+    const apiKey = config.apiKey || LOCAL_PROVIDER_DEFAULTS[provider]?.apiKey;
     const headers = { Accept: 'application/json' };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
@@ -86,7 +82,7 @@ async function probeOpenAiLikeProvider(provider, model, config = {}) {
 
 async function probeAnthropicProvider(model, config = {}) {
     const baseUrl = getProviderBaseUrl('anthropic', config);
-    const apiKey = getProviderApiKey('anthropic', config);
+    const apiKey = config.apiKey;
 
     if (!apiKey) throw new Error('Missing Anthropic API key');
     if (!baseUrl) throw new Error('Missing base URL for provider "anthropic"');

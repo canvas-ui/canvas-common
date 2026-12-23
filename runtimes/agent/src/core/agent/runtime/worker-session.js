@@ -1,7 +1,7 @@
-import { fork } from 'node:child_process';
+import { spawnAgentWorker } from './sandbox.js';
 import { randomBytes } from 'node:crypto';
 
-export async function createWorkerSession({ rootPath, config, canvasEnv, onExit = () => {} }) {
+export async function createWorkerSession({ rootPath, sessionFile, config, canvasEnv, onExit = () => {} }) {
     const runtime = config.config?.runtime || {};
     if (canvasEnv && runtime.canvasUrl) {
         const apiUrl = new URL(runtime.canvasUrl);
@@ -12,18 +12,22 @@ export async function createWorkerSession({ rootPath, config, canvasEnv, onExit 
     let disposing = false;
     let url = runtime.url;
     let token = process.env.CANVAS_WORKER_TOKEN;
-    if (runtime.type === 'process') {
+    if (runtime.type === 'remote') {
+        if (!url || url !== process.env.CANVAS_WORKER_URL) throw new Error('Remote worker must match CANVAS_WORKER_URL');
+    } else {
         token = randomBytes(32).toString('hex');
-        child = fork(new URL('./worker.js', import.meta.url), [], {
-            env: { ...process.env, CANVAS_WORKER_TOKEN: token, CANVAS_WORKER_PORT: '0', CANVAS_WORKER_HOST: '127.0.0.1' },
-            stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-        });
+        child = spawnAgentWorker(rootPath, sessionFile, token);
+        let diagnostic = '';
+        child.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-2000); });
         try {
             const port = await new Promise((resolve, reject) => {
                 const timer = setTimeout(() => reject(new Error('Worker startup timed out')), 30000);
                 child.once('message', (message) => { clearTimeout(timer); resolve(message.port); });
-                child.once('error', (error) => { clearTimeout(timer); reject(error); });
-                child.once('exit', () => { clearTimeout(timer); reject(new Error('Worker exited')); });
+                child.once('error', (error) => {
+                    clearTimeout(timer);
+                    reject(new Error(`Cannot launch agent sandbox. Install Bubblewrap 0.10 or newer at /usr/bin/bwrap. ${error.message}`, { cause: error }));
+                });
+                child.once('exit', () => { clearTimeout(timer); reject(new Error(`Agent sandbox failed (requires Bubblewrap and user namespaces): ${diagnostic}`)); });
             });
             url = `http://127.0.0.1:${port}`;
         } catch (error) { child.kill(); throw error; }
@@ -31,7 +35,7 @@ export async function createWorkerSession({ rootPath, config, canvasEnv, onExit 
     if (!url || !token) throw new Error('Remote workers require runtime.url and CANVAS_WORKER_TOKEN');
     const request = async (route, body = {}) => {
         const response = await fetch(new URL(route, url), {
-            method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            method: 'POST', redirect: 'error', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
         });
         if (!response.ok) throw new Error(`Agent worker HTTP ${response.status}: ${await response.text()}`);

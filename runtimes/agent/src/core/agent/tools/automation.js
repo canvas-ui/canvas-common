@@ -27,6 +27,7 @@ then:
   { "action": "notify", "message": "… {{doc.data.subject}}" }
   { "action": "agent", "slug": "...", "prompt": "...", "output"?: { "note": { "path": "/x" } } }
   { "action": "extractAttachments", "to": "workspace:home", "mime": "application/pdf", "filename": { "include": "invoice|receipt", "exclude": "draft" }, "folder": "Invoices", "subfolder": "{{YYYY}}/{{MM}}" }
+  { "action": "download", "kind": "video", "to": "workspace:home", "folder": "Videos" }   keeps and relates the link, files beside it, and stores bytes flat. Set recursive:true to mirror subfolders on disk. Video requires yt-dlp on the workspace host.
   { "action": "script", "path": "scripts/x.sh", "args": ["{{doc.id}}"] }   { "action": "delete" }   { "action": "destroy" }
 "approval": true on a rule (or on one action) holds it for the user to confirm on every match. Every matching rule fires.
 For extractAttachments, filename is a literal substring or an object with include and/or exclude case-insensitive regular expressions. Exclude wins.

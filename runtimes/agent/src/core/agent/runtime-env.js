@@ -1,6 +1,7 @@
 'use strict';
 
 import path from 'path';
+import { agentPaths } from './config/paths.js';
 import * as fsPromises from 'fs/promises';
 import { writePrivateFile } from '../../utils/private-file.js';
 
@@ -10,7 +11,7 @@ import { writePrivateFile } from '../../utils/private-file.js';
 const CANVAS_ENV_FILENAME = 'canvas.env';
 
 function canvasEnvPath(rootPath) {
-    return path.join(rootPath, 'runtime', CANVAS_ENV_FILENAME);
+    return path.join(agentPaths(rootPath).runtime, CANVAS_ENV_FILENAME);
 }
 
 function serializeEnv(env) {
@@ -38,7 +39,7 @@ export function buildAgentRuntimeEnv({ agentId, connections, apiBaseUrl }) {
 }
 
 /**
- * Persist the env map to {rootPath}/runtime/canvas.env (0600).
+ * Persist the env map to {rootPath}/.agent/runtime/canvas.env (0600).
  */
 export async function persistAgentRuntimeEnv(rootPath, env) {
     const filePath = canvasEnvPath(rootPath);
