@@ -37,6 +37,6 @@ export function workspaceStopped(workspace = {}) {
     });
 }
 export function workspaceErrorResponse(error) {
-    return { status: 'error', statusCode: error.statusCode, code: error.code, message: error.message,
+    return { status: 'error', payload: null, statusCode: error.statusCode, code: error.code, message: error.message,
         retryable: false, reason: error.reason, stoppedAt: error.stoppedAt, hint: error.hint };
 }
