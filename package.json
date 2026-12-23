@@ -25,7 +25,7 @@
     "globals": "^16.5.0",
     "prettier": "^3.6.2"
   },
-  "version": "0.3.143",
+  "version": "0.3.144",
   "exports": {
     "./*": "./packages/runtime-core/src/*",
     "./host": "./packages/runtime-core/src/runtimes/workspace/runtime/host.js"
@@ -45,9 +45,9 @@
     "runtimes/workspaced/launcher"
   ],
   "dependencies": {
-    "@augmentd-labs/canvas-protocol": "^0.6.4",
+    "@augmentd-labs/canvas-protocol": "^0.6.5",
     "@augmentd-labs/canvas-synapsd": "github:canvas-ui/canvas-synapsd#main",
-    "@augmentd-labs/canvas-web": "^2.31.0",
+    "@augmentd-labs/canvas-web": "^2.31.1",
     "@fastify/error": "^3.4.1",
     "@fastify/jwt": "^10.2.10",
     "@fastify/static": "^11.0.0",
