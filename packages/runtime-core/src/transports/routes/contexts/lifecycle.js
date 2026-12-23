@@ -222,7 +222,7 @@ export default async function lifecycleRoutes(fastify, _options) {
     config: { mcp: {
       name: 'context_set_url',
       description: 'Point a context at another tree path or workspace. Everything bound to the context (apps, browser tabs, mounts) switches to the new location. A path that does not exist yet is created.',
-      args: { ...contextArg, url: { description: 'New location: workspace://path, e.g. universe://work/projects, or a bare path such as /work/projects to stay in the same workspace.' }, treeName: { name: 'tree', description: 'Tree the path is in. Omit for the default context tree.' } },
+      args: { ...contextArg, url: { description: 'New location: workspace://path, e.g. universe://work/projects, or a bare path such as /work/projects to stay in the same workspace.' }, treeName: { name: 'tree', description: 'Tree the path is in. Omit to keep the current tree.' } },
     } },
     schema: {
       params: {

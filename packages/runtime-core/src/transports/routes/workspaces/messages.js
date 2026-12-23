@@ -30,7 +30,7 @@ export default async function messageRoutes(app) {
             if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid document ID');
             const binding = request.resourceToken;
             if (binding?.type === 'agent' && binding.basePath && binding.basePath !== '/') {
-                const ids = await request.workspace.list({ context: binding.basePath, ids: [id], idsOnly: true, limit: 1 });
+                const ids = await request.workspace.list({ directory: { path: binding.basePath, recursive: true }, ids: [id], idsOnly: true, limit: 1 });
                 if (!ids.includes(id)) return reply.code(403).send({ status: 'error', message: 'Message is outside the agent scope' });
             }
             return { status: 'success', payload: await request.workspace.messageReplyTarget(id) };

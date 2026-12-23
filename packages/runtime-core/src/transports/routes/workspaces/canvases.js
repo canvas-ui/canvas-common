@@ -1,5 +1,6 @@
 'use strict';
 
+import { canvasNodes } from '../../../runtimes/workspace/db/canvas-menu.js';
 import ResponseObject from '../../ResponseObject.js';
 import * as arg from '../../mcp/args.js';
 import { requireWorkspaceRead, requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
@@ -32,7 +33,7 @@ export default async function workspaceCanvasRoutes(fastify) {
   const inside = (base, path) => !base || path === base || path.startsWith(`${base}/`);
 
   // Virtual trees a caller may address: all of them, or only the default
-  // context tree for an agent bound to a path. The backends mirror holds no canvases.
+  // directory tree for an agent bound to a path. The backends mirror holds no canvases.
   async function candidateTrees(request, treeNameOrId) {
     const workspace = request.workspace;
     const base = treeScopeBase(request);
@@ -41,7 +42,7 @@ export default async function workspaceCanvasRoutes(fastify) {
       let tree;
       try { tree = workspace.getTree(treeNameOrId); }
       catch { throw inputError(`Tree not found: ${treeNameOrId}`, 404); }
-      if (base && tree.id !== defaultTree.id) throw inputError('Agent binding permits only the default context tree', 403);
+      if (base && tree.id !== defaultTree.id) throw inputError('Agent binding permits only the default directory tree', 403);
       return [tree];
     }
     if (base) return [defaultTree];
@@ -54,32 +55,28 @@ export default async function workspaceCanvasRoutes(fastify) {
     const workspace = request.workspace;
     const base = treeScopeBase(request);
     const found = new Map();
-    const walk = (node, path) => {
-      if (node.type === 'canvas') {
-        const entry = found.get(node.id) || {
-          id: node.id,
-          name: node.name,
-          label: node.label || node.name,
-          description: node.description || '',
-          color: node.color ?? null,
-          workspaceId: workspace.id,
-          workspaceName: workspace.name,
-          tree: tree.name,
-          treeId: tree.id,
-          treeType: tree.type,
-          paths: [],
-          allPaths: [],
-          locked: node.locked === true,
-          querySpec: node.querySpec || null,
-          metadata: node.metadata || {},
-        };
-        entry.allPaths.push(path);
-        if (inside(base, path)) entry.paths.push(path);
-        found.set(node.id, entry);
-      }
-      for (const child of node.children || []) walk(child, path === '/' ? `/${child.name}` : `${path}/${child.name}`);
-    };
-    walk(tree.buildJsonTree(), '/');
+    for (const { node, path } of canvasNodes(tree.buildJsonTree())) {
+      const entry = found.get(node.id) || {
+        id: node.id,
+        name: node.name,
+        label: node.label || node.name,
+        description: node.description || '',
+        color: node.color ?? null,
+        workspaceId: workspace.id,
+        workspaceName: workspace.name,
+        tree: tree.name,
+        treeId: tree.id,
+        treeType: tree.type,
+        paths: [],
+        allPaths: [],
+        locked: node.locked === true,
+        querySpec: node.querySpec || null,
+        metadata: node.metadata || {},
+      };
+      entry.allPaths.push(path);
+      if (inside(base, path)) entry.paths.push(path);
+      found.set(node.id, entry);
+    }
     return [...found.values()].filter(entry => entry.paths.length > 0);
   }
 
@@ -202,7 +199,7 @@ export default async function workspaceCanvasRoutes(fastify) {
         required: ['path'],
         properties: {
           path: { type: 'string', minLength: 2, description: 'Absolute path of the new canvas, e.g. /work/todays-todos. Parent paths are created when missing.' },
-          tree: { type: 'string', description: 'Tree name or id. Omit for the default context tree.' },
+          tree: { type: 'string', description: 'Tree name or id. Omit for the default directory tree.' },
           ...presentation,
         },
       },
@@ -245,7 +242,7 @@ export default async function workspaceCanvasRoutes(fastify) {
     const parent = path.slice(0, path.lastIndexOf('/')) || '/';
     const base = treeScopeBase(request);
     if (!inside(base, parent)) throw inputError('Canvas parent is outside the bound path', 403);
-    const options = base ? { scope: { context: request.workspace.getContextTreeSelector(base) } } : {};
+    const options = base ? { scope: { directory: { ...request.workspace.getDirectoryTreeSelector(base), recursive: true } } } : {};
     return { tree, parent, config, options, saved: canvas.querySpec || {} };
   }
 

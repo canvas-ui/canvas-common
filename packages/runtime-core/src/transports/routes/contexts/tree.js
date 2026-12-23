@@ -54,13 +54,13 @@ export default async function treeRoutes(fastify) {
       // Stale binding: the tree the context was created against can vanish
       // (tree recreated/renamed since) — getTree then THROWS, which used to
       // surface as an opaque 500 and an empty picker. Fall back to the
-      // workspace's default context tree so the URL picker still renders.
+      // workspace's default directory tree so the URL picker still renders.
       let tree;
       try {
         tree = workspace.getTree(context.treeId);
       } catch {
-        fastify.log.warn(`Context ${contextId}: bound treeId ${context.treeId} not found in workspace ${workspace.id} — serving the default context tree instead`);
-        tree = workspace.getDefaultContextTree();
+        fastify.log.warn(`Context ${contextId}: bound treeId ${context.treeId} not found in workspace ${workspace.id} — serving the default directory tree instead`);
+        tree = workspace.getDefaultDirectoryTree();
       }
       const treeData = tree.buildJsonTree();
 

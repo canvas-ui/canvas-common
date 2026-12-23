@@ -33,14 +33,14 @@ export default async function workspaceTimelineRoutes(fastify, _options) {
 
   // Read scoping mirrors documents.js: a directory tree must land in
   // spec.directory, not spec.context. Returns { context, directory } with
-  // exactly one populated; defaults to context.
+  // exactly one populated; defaults to directory.
   function resolveScopeSelectors(workspace, source = {}, fallbackPath = '/') {
     const path = source?.context ?? fallbackPath;
     const treeNameOrId = source?.treeNameOrTreeId ?? null;
     const treeType = source?.treeType ?? null;
 
-    let isDirectory = treeType === 'directory';
-    if (!treeType && treeNameOrId) {
+    let isDirectory = treeType !== 'context';
+    if (treeNameOrId) {
       try {
         isDirectory = workspace.getTree(treeNameOrId)?.type === 'directory';
       } catch (err) {

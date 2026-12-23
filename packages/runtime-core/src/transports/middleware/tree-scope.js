@@ -11,12 +11,12 @@ function deny(reply, message) {
     return false;
 }
 
-// Context bindings name a path in the default context tree, not a path in
+// Context bindings name a path in the default directory tree, not a path in
 // every tree. Layer-wide operations affect every occurrence of that bitmap.
 export function authorizeTreeRequest(request, reply, workspace, tree) {
     const base = treeScopeBase(request);
     if (!base) return true;
-    if (tree.id !== workspace.getTree().id) return deny(reply, 'Agent binding permits only the default context tree');
+    if (tree.id !== workspace.getTree().id) return deny(reply, 'Agent binding permits only the default directory tree');
     const route = request.routeOptions.url;
     const isPath = /\/path(?:\/\*)?$/.test(route);
     if (!isPath) {

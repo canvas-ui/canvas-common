@@ -187,8 +187,9 @@ export default class VirtualNamedContextFS {
 
     async linkDoc(vPath, doc) {
         const filename = this.#writableName(vPath);
+        const tree = this.#ctx.workspace.getTree(this.#ctx.treeId);
         await this.#ctx.workspace.link(doc.id, {
-            context: this.#ctx.workspace.getContextTreeSelector(this.#ctx.path || '/'),
+            [tree.type]: { tree: tree.id, path: this.#ctx.path || '/' },
         });
         if (docName(doc) !== filename) {
             await this.#ctx.put(this.#ctx.userId, renamedRecord(doc, filename));

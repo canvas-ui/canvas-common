@@ -991,9 +991,9 @@ class HookService extends EventEmitter {
         };
         const withProvenance = (options = {}) => ({ provenance: childProvenance, ...options });
 
-        // Tree paths by tree name; without a name, the default context tree.
+        // Tree paths by tree name; without a name, the primary directory tree.
         const treeNamed = (name) => {
-            const tree = name ? workspace.getTree(name) : workspace.getDefaultContextTree();
+            const tree = workspace.getTree(name);
             if (!tree) { throw new Error(`No tree named "${name}"`); }
             return tree;
         };

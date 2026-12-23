@@ -14,7 +14,7 @@ export default class WorkspaceTrees {
     getTree(nameOrId) {
         const tree = nameOrId
             ? this.#runtime.getActiveDb().getTree(nameOrId)
-            : this.#getPreferredContextTree();
+            : this.#getPreferredDirectoryTree();
         if (!tree) throw new Error(`Tree not found: ${nameOrId}`);
         return tree;
     }
@@ -23,8 +23,52 @@ export default class WorkspaceTrees {
         return await this.#runtime.getActiveDb().listTrees(type);
     }
 
-    async createTree(name, type = Workspace.CONTEXT_TYPE, options = {}) {
-        return await this.#runtime.getActiveDb().createTree(name, type, options);
+    async createTree(name, type = Workspace.DIRECTORY_TYPE, options = {}) {
+        const db = this.#runtime.getActiveDb();
+        const { projectFrom, ...treeOptions } = options;
+        if (name === Workspace.CONTEXT_TREE_NAME && type !== Workspace.CONTEXT_TYPE) {
+            throw Object.assign(new Error('The name "context" requires a context tree'), { statusCode: 400 });
+        }
+        if (type === Workspace.DIRECTORY_TYPE) treeOptions.settings = { ...treeOptions.settings, linkContextRoot: false };
+        if (projectFrom === undefined) return db.createTree(name, type, treeOptions);
+        if (type !== Workspace.CONTEXT_TYPE || typeof projectFrom !== 'string' || !projectFrom.startsWith('/')) {
+            throw Object.assign(new Error('projectFrom requires a context tree and an absolute directory path such as /Photos'), { statusCode: 400 });
+        }
+        const source = this.getDefaultDirectoryTree();
+        const root = projectFrom.replace(/\/+$/, '') || '/';
+        const folder = source.getLayerForPath(root);
+        if (!folder || folder.type === 'canvas') {
+            throw Object.assign(new Error(`Directory folder not found: ${root}`), { statusCode: 404 });
+        }
+        // A projection is a one-time view of the existing IDs. Preserve the
+        // directory paths, including empty folders. Canvas views are not folders.
+        const created = await db.createTree(name, type, treeOptions);
+        try {
+            const target = db.getTree(created.id);
+            const pending = [root];
+            while (pending.length) {
+                const path = pending.pop();
+                if (path !== '/') {
+                    const result = await target.insertPath(path);
+                    if (result?.error) throw new Error(result.error);
+                }
+                const ids = await source.memberIds(path);
+                for (let offset = 0; offset < ids.length; offset += 500) {
+                    const result = await db.link(ids.slice(offset, offset + 500), {
+                        context: { tree: created.id, path }, emitEvent: false,
+                    });
+                    if (result.failed.length) throw new Error(result.failed[0].error);
+                }
+                for (const child of await source.listDirectories(path)) {
+                    const childPath = path === '/' ? `/${child}` : `${path}/${child}`;
+                    if (source.getLayerForPath(childPath)?.type !== 'canvas') pending.push(childPath);
+                }
+            }
+            return created;
+        } catch (error) {
+            await db.deleteTree(created.id);
+            throw error;
+        }
     }
 
     async renameTree(nameOrId, newName) {
@@ -37,7 +81,7 @@ export default class WorkspaceTrees {
         return await this.#runtime.getActiveDb().deleteTree(nameOrId);
     }
 
-    // The three pre-created trees (and any tree flagged settings.protected) are
+    // The two structural trees (and any tree flagged settings.protected) are
     // structural — services and clients address them by name.
     #assertTreeNotReserved(nameOrId, action) {
         const db = this.#runtime.getActiveDb();
@@ -50,7 +94,7 @@ export default class WorkspaceTrees {
         // A stray duplicate carrying a reserved name (leftover from a start
         // race) stays deletable by id — only the tree that name-resolution
         // actually lands on is load-bearing.
-        for (const name of [Workspace.CONTEXT_TREE_NAME, Workspace.DIRECTORY_TREE_NAME, Workspace.BACKENDS_TREE_NAME]) {
+        for (const name of [Workspace.DIRECTORY_TREE_NAME, Workspace.BACKENDS_TREE_NAME]) {
             if (db.getTree(name)?.id === tree.id) {
                 throw new Error(`Cannot ${action} reserved tree "${tree.name}"`);
             }
@@ -59,6 +103,7 @@ export default class WorkspaceTrees {
 
     getContextTree(nameOrId = null) {
         const tree = nameOrId ? this.#workspace.getTree(nameOrId) : this.#getPreferredContextTree();
+        if (!tree) throw new Error('No context tree. Create a context tree first.');
         if (tree.type !== Workspace.CONTEXT_TYPE) throw new Error(`Tree is not a context tree: ${nameOrId}`);
         return tree;
     }
@@ -378,33 +423,20 @@ export default class WorkspaceTrees {
 
     #getPreferredDirectoryTree() {
         const db = this.#runtime.getActiveDb();
-        return db.getTree(Workspace.DIRECTORY_TREE_NAME) || db.getDefaultDirectoryTree();
-    }
-
-    async ensureContextTree() {
-        if (this.#runtime.state.db.getTree(Workspace.CONTEXT_TREE_NAME)) {
-            return this.#runtime.state.db.getTree(Workspace.CONTEXT_TREE_NAME);
-        }
-
-        // synapsd creates its default context tree as 'default'/'ContextTree';
-        // the workspace addresses it as 'context'.
-        const defaultContextTree = this.#runtime.state.db.getDefaultContextTree();
-        if (defaultContextTree?.type === Workspace.CONTEXT_TYPE && ['default', 'ContextTree'].includes(defaultContextTree.name)) {
-            await this.#runtime.state.db.renameTree(defaultContextTree.id, Workspace.CONTEXT_TREE_NAME);
-            return this.#runtime.state.db.getTree(Workspace.CONTEXT_TREE_NAME);
-        }
-
-        await this.#runtime.state.db.createTree(Workspace.CONTEXT_TREE_NAME, Workspace.CONTEXT_TYPE);
-        return this.#runtime.state.db.getTree(Workspace.CONTEXT_TREE_NAME);
+        return db.getTree(Workspace.DIRECTORY_TREE_NAME);
     }
 
     async ensureDirectoryTree() {
-        if (this.#runtime.state.db.getTree(Workspace.DIRECTORY_TREE_NAME)) {
-            return this.#runtime.state.db.getTree(Workspace.DIRECTORY_TREE_NAME);
+        const db = this.#runtime.state.db;
+        const existing = db.getTree(Workspace.DIRECTORY_TREE_NAME);
+        if (existing) {
+            if (existing.type !== Workspace.DIRECTORY_TYPE) throw new Error('The primary tree "directory" must be a directory tree');
+            existing.settings.linkContextRoot = false;
+            return existing;
         }
-
-        await this.#runtime.state.db.createTree(Workspace.DIRECTORY_TREE_NAME, Workspace.DIRECTORY_TYPE);
-        return this.#runtime.state.db.getTree(Workspace.DIRECTORY_TREE_NAME);
+        return db.createTree(Workspace.DIRECTORY_TREE_NAME, Workspace.DIRECTORY_TYPE, {
+            isDefault: true, settings: { protected: true, linkContextRoot: false },
+        });
     }
 
     async ensureBackendsTree() {

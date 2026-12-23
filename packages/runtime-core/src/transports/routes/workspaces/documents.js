@@ -123,7 +123,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         if (!/not found/i.test(err?.message || '')) throw err;
       }
     }
-    return treeType === 'directory';
+    return treeType !== 'context';
   }
 
   function resolveContextSelector(workspace, source = {}, fallbackPath = '/') {
@@ -138,11 +138,11 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
   // Read scoping mirrors write scoping: a directory tree must land in spec.directory
   // (→ dir: path grammar), NOT spec.context (→ ctx:), otherwise list/search query
   // the wrong tree and return nothing. Returns { context, directory } with exactly
-  // one populated. Defaults to context.
+  // one populated. Defaults to the primary directory.
   // A single-document read (by id, by checksum) is scoped only when the caller
   // names a scope: a path-bound agent always does (the binding middleware sets
   // `context`), everyone else reads the whole workspace, like search does. A
-  // default of the context root would hide every document that is only in a
+  // default of the directory root would hide every document that is only in a
   // backend mirror tree, which search and content reads still return.
   function resolveReadScope(workspace, query) {
     return query?.context != null || query?.treeNameOrTreeId
@@ -192,23 +192,6 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     return true;
   }
 
-  function resolveInsertTarget(workspace, body, isTopLevelArray) {
-    if (isTopLevelArray) {
-      return { treeType: 'context', selector: workspace.getContextTreeSelector('/') };
-    }
-    if (body?.context || body?.treeNameOrTreeId) {
-      const path = body?.context ?? '/';
-      const treeNameOrId = body?.treeNameOrTreeId ?? null;
-      return isDirectoryTree(workspace, treeNameOrId, body?.treeType)
-        ? { treeType: 'directory', selector: workspace.getDirectoryTreeSelector(path, treeNameOrId) }
-        : { treeType: 'context', selector: workspace.getContextTreeSelector(path, treeNameOrId) };
-    }
-    if (body?.documents || body?.documentIds) {
-      return { treeType: 'context', selector: workspace.getContextTreeSelector('/') };
-    }
-    return { treeType: 'context', selector: null };
-  }
-
   async function getWorkspaceInstance(request, reply) {
     const identifier = request.params.id;
     const userId = request.user.id;
@@ -238,7 +221,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
   function readOptions(workspace, request) {
     const binding = request.resourceToken;
     return binding?.type === 'agent' && binding.basePath && binding.basePath !== '/'
-      ? { scope: { context: workspace.getContextTreeSelector(binding.basePath) } } : {};
+      ? { scope: { directory: { ...workspace.getDirectoryTreeSelector(binding.basePath), recursive: true } } } : {};
   }
 
   async function withAttachmentIds(workspace, request, document) {
@@ -927,7 +910,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       body: { type: 'object', required: ['documentId', 'destination', 'context', 'operationId'], properties: {
         documentId: { type: 'integer', minimum: 1 }, destination: { type: 'string', minLength: 1 },
         context: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', pattern: '^/' } },
-        treeType: { type: 'string', enum: ['context', 'directory'], default: 'context' },
+        treeType: { type: 'string', enum: ['context', 'directory'], default: 'directory' },
         treeNameOrTreeId: { type: 'string' }, operationId: { type: 'string', minLength: 1, maxLength: 100 },
       } },
     },
@@ -1031,16 +1014,13 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
       if (!workspace) return reply;
 
       const isTopLevelArray = Array.isArray(request.body);
-      const { treeType: insertTreeType, selector: insertSelector } = resolveInsertTarget(workspace, request.body, isTopLevelArray);
-      if (insertTreeType === 'directory' && rejectBackendsWrite(reply, workspace, insertSelector)) return reply;
+      const { context, directory } = resolveScopeSelectors(workspace, request.body);
+      if (directory && rejectBackendsWrite(reply, workspace, directory)) return reply;
       const features = isTopLevelArray ? [] : (request.body.features || []);
       const enforcedFeatures = enforceClientTags(request, features);
 
       const treeSpec = {
-        // Directory-only inserts: synapsd ticks the default context root
-        // automatically unless the tree opts out (settings.linkContextRoot).
-        context: insertTreeType === 'directory' ? null : insertSelector,
-        directory: insertTreeType === 'directory' ? insertSelector : null,
+        context, directory,
         features: enforcedFeatures,
         createPath: isTopLevelArray ? true : request.body.createPath,
         returnDetails: !isTopLevelArray && request.body.returnDetails === true,
@@ -1205,7 +1185,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
         properties: {
           treeNameOrTreeId: { type: 'string' },
           treeType: { type: 'string', enum: ['context', 'directory'], description: treeTypeDescription },
-          context: { type: 'string', default: '/' },
+          context: { type: 'string' },
           features: { type: 'array', items: { type: 'string' }, default: [] },
           // No `id` requirement: PUT is an upsert. A body carrying an id
           // updates exactly that document (and 404s if it is gone); a body
@@ -1227,11 +1207,14 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
 
       const itemsToUpdate = Array.isArray(request.body.documents) ? request.body.documents : [request.body.documents];
 
-      const { treeType: updateTreeType, selector: updateSelector } = resolveInsertTarget(workspace, request.body, false);
-      if (updateTreeType === 'directory' && rejectBackendsWrite(reply, workspace, updateSelector)) return reply;
+      // Editing document bodies by ID must not refile them at the root.
+      const editing = itemsToUpdate.every(item => item?.id != null);
+      const { context, directory } = editing && !request.body.context && !request.body.treeNameOrTreeId && !request.body.treeType
+        ? { context: null, directory: null }
+        : resolveScopeSelectors(workspace, request.body);
+      if (directory && rejectBackendsWrite(reply, workspace, directory)) return reply;
       const result = await workspace.putMany(itemsToUpdate, {
-        context: updateTreeType === 'directory' ? null : updateSelector,
-        directory: updateTreeType === 'directory' ? updateSelector : null,
+        context, directory,
         features: enforceClientTags(request, request.body.features || []),
       });
       if (!result) {

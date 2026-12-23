@@ -211,14 +211,10 @@ class ContextManager extends EventEmitter {
             // 'directory' → workspace's default directory tree (named "directory", type=directory)
             let resolvedTreeId = options.treeId || null;
             if (!resolvedTreeId && options.treeType) {
-                try {
-                    const tree = options.treeType === 'directory'
-                        ? workspace.getDefaultDirectoryTree()
-                        : workspace.getDefaultContextTree();
-                    resolvedTreeId = tree?.id || null;
-                } catch (e) {
-                    logger.debug(`Failed to resolve ${options.treeType} tree: ${e.message}`);
-                }
+                const tree = options.treeType === 'directory'
+                    ? workspace.getDefaultDirectoryTree()
+                    : workspace.getDefaultContextTree();
+                resolvedTreeId = tree.id;
             }
 
             const contextOptions = {

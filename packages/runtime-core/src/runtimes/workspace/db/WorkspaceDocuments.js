@@ -16,10 +16,7 @@ export default class WorkspaceDocuments {
         return features.length > 0 ? features : (attributes?.allOf ?? attributes ?? []);
     }
 
-    // Extract raw path strings from a context/directory input (string | string[] |
-    // { tree?, path }). The tree qualifier is dropped on purpose: a workspace has
-    // exactly one context tree and one directory tree, so the db's ctx:/dir:
-    // default-tree resolution always lands on them.
+    // Only unqualified selectors can use the default-tree path grammar.
     static #extractPaths(value) {
         if (value == null) { return []; }
         let paths = value;
@@ -106,7 +103,7 @@ export default class WorkspaceDocuments {
         return target?.id === backends.id;
     }
 
-    async put(record, { context = '/', directory = null, features = [], attributes, emitEvent = true, allowBackendsWrite = false, provenance = null, createPath = true } = {}) {
+    async put(record, { context, directory = context === undefined ? '/' : null, features = [], attributes, emitEvent = true, allowBackendsWrite = false, provenance = null, createPath = true } = {}) {
         this.#assertBackendsWriteAllowed(directory, allowBackendsWrite);
         this.#assertDestinationPaths(context, directory, createPath);
         const writtenThrough = allowBackendsWrite
@@ -135,7 +132,7 @@ export default class WorkspaceDocuments {
         return locations.length === record.locations.length ? record : { ...record, locations };
     }
 
-    async link(id, { context = '/', directory = null, features = [], attributes, emitEvent = true, allowBackendsWrite = false, provenance = null, createPath = true } = {}) {
+    async link(id, { context, directory = context === undefined ? '/' : null, features = [], attributes, emitEvent = true, allowBackendsWrite = false, provenance = null, createPath = true } = {}) {
         this.#assertBackendsWriteAllowed(directory, allowBackendsWrite);
         this.#assertDestinationPaths(context, directory, createPath);
         const result = await this.#runtime.getActiveDb().link(id, {
@@ -298,7 +295,7 @@ export default class WorkspaceDocuments {
         return this.#runtime.getActiveDb().existingIds(parseDocumentIdArray(ids, 'Document ID array'));
     }
 
-    async putMany(records, { context = '/', directory = null, features = [], attributes, allowBackendsWrite = false, createPath = true, returnDetails = false } = {}) {
+    async putMany(records, { context, directory = context === undefined ? '/' : null, features = [], attributes, allowBackendsWrite = false, createPath = true, returnDetails = false } = {}) {
         this.#assertBackendsWriteAllowed(directory, allowBackendsWrite);
         this.#assertDestinationPaths(context, directory, createPath);
 
@@ -437,7 +434,7 @@ export default class WorkspaceDocuments {
         return { id: result?.docId ?? id };
     }
 
-    async linkMany(ids, { context = '/', directory = null, features = [], attributes, emitEvent = true, allowBackendsWrite = false, createPath = true } = {}) {
+    async linkMany(ids, { context, directory = context === undefined ? '/' : null, features = [], attributes, emitEvent = true, allowBackendsWrite = false, createPath = true } = {}) {
         this.#assertBackendsWriteAllowed(directory, allowBackendsWrite);
         this.#assertDestinationPaths(context, directory, createPath);
         const docIds = parseDocumentIdArray(ids, 'Document ID array');
@@ -648,7 +645,7 @@ export default class WorkspaceDocuments {
 
     async hasByChecksumString(checksumString, { context = null, directory = null, features = [], attributes } = {}) {
         return await this.#runtime.getActiveDb().hasByChecksumString(checksumString, {
-            paths: WorkspaceDocuments.#buildPaths(context, directory),
+            ...WorkspaceDocuments.buildWriteSpec(context, directory),
             features: this.#normalizeFeatureInput(features, attributes),
         });
     }

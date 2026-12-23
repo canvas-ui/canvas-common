@@ -127,7 +127,7 @@ function workspaceInternals(layout) {
 // NOT a backend — it is a first-class stored property (services.stored.cache).
 const WORKSPACE_STORAGE_BACKENDS = {
     'workspace:home': {
-        enabled: true,
+        enabled: false,
         supported: true,
         driver: 'file',
         root: '{WORKSPACE_ROOT}/home',
@@ -176,6 +176,7 @@ const WORKSPACE_STORED_DEFAULT = {
 function workspaceStorageBackends(layout) {
     const backends = structuredClone(WORKSPACE_STORAGE_BACKENDS);
     if (normalizeWorkspaceLayout(layout) !== WORKSPACE_LAYOUTS.HOME) { return backends; }
+    backends['workspace:home'].enabled = true;
     backends['workspace:home'].root = '{WORKSPACE_ROOT}';
     backends['workspace:data'].root = `{WORKSPACE_ROOT}/${WORKSPACE_INTERNAL_DIRNAME}/data`;
     return backends;

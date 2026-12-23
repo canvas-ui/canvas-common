@@ -44,7 +44,7 @@ export default class WorkspacePins {
     }
 
     #pinKey(tree, path) {
-        return `${tree || Workspace.CONTEXT_TREE_NAME}\0${Workspace.normalizePinPath(path)}`;
+        return `${tree || Workspace.DIRECTORY_TREE_NAME}\0${Workspace.normalizePinPath(path)}`;
     }
 
     #documentPin(pin) {
@@ -65,7 +65,7 @@ export default class WorkspacePins {
     async addPin({ tree, path, document, label = null } = {}) {
         if ((path == null) === (document == null)) throw new Error('A pin needs exactly one of "path" (a tree path) or "document" (a document id)');
         if (document != null) return this.#addDocumentPin(document, label);
-        return this.#addPathPin(tree ?? Workspace.CONTEXT_TREE_NAME, path, label);
+        return this.#addPathPin(tree ?? Workspace.DIRECTORY_TREE_NAME, path, label);
     }
 
     async #addDocumentPin(document, label) {
@@ -91,7 +91,7 @@ export default class WorkspacePins {
     #addPathPin(tree, path, label) {
         const normalizedPath = Workspace.normalizePinPath(path);
         if (normalizedPath === '/') throw new Error('The tree root cannot be pinned');
-        const treeName = typeof tree === 'string' && tree.trim() ? tree.trim() : Workspace.CONTEXT_TREE_NAME;
+        const treeName = typeof tree === 'string' && tree.trim() ? tree.trim() : Workspace.DIRECTORY_TREE_NAME;
         const pins = this.#workspace.pins;
         const key = this.#pinKey(treeName, normalizedPath);
         const existing = pins.find((p) => !this.#documentPin(p) && this.#pinKey(p.tree, p.path) === key);
@@ -200,7 +200,7 @@ export default class WorkspacePins {
             if (documents.has(pin.id)) return documents.get(pin.id);
             const name = pin.path.split('/').pop();
             let tree;
-            try { tree = this.#workspace.getTree(pin.tree || Workspace.CONTEXT_TREE_NAME); } catch { tree = null; }
+            try { tree = this.#workspace.getTree(pin.tree || Workspace.DIRECTORY_TREE_NAME); } catch { tree = null; }
             if (!tree) return { ...pin, name, resolvable: false };
 
             let layer = tree.getLayerForPath(pin.path);

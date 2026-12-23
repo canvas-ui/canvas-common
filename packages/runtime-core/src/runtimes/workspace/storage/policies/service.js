@@ -92,7 +92,6 @@ export default class StoragePolicyService {
     #omitted = 0;
     // Policy roots per tree as last read, for sorting tree events.
     #roots = null;
-    #treeIds = null;
     #full = null;
     #last = null;
     #passes = { full: 0, incremental: 0 };
@@ -230,8 +229,9 @@ export default class StoragePolicyService {
     #requestFullPass() { this.#fullRequested = true; this.schedule(); }
     #treeType(treeId) {
         if (!treeId) return null;
-        this.#treeIds ??= { context: this.#workspace.getContextTree().id, directory: this.#workspace.getDirectoryTree().id };
-        return treeId === this.#treeIds.context ? 'context' : treeId === this.#treeIds.directory ? 'directory' : null;
+        if (treeId === this.#workspace.getDirectoryTree().id) return 'directory';
+        try { return treeId === this.#workspace.getContextTree().id ? 'context' : null; }
+        catch { return null; }
     }
     #tree(type) { return type === 'context' ? this.#workspace.getContextTree() : this.#workspace.getDirectoryTree(); }
     // Whether a background pass has to be a full one.

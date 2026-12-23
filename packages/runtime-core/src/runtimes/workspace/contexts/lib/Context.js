@@ -107,7 +107,7 @@ class Context extends EventEmitter {
         if (!options.workspaceManager) { throw new Error('Workspace manager instance is required'); }
         this.#workspace = options.workspace;
         this.#workspaceManager = options.workspaceManager;
-        this.#treeId = options.treeId || this.#workspace.getDefaultContextTree()?.id || null;
+        this.#treeId = options.treeId || this.#workspace.getDefaultDirectoryTree()?.id || null;
         // Pick resolver by tree type — context trees use getContextTree (validates type),
         // directory trees must use getDirectoryTree, otherwise type-check throws.
         const rawTree = this.#workspace.getTree(this.#treeId);
@@ -325,7 +325,6 @@ class Context extends EventEmitter {
 
     #buildContextSelector(contextArray = this.#contextBitmapArray) {
         const path = this.#convertContextArrayToPath(contextArray);
-        if (path === '/') return null;
         return {
             tree: this.#treeId,
             path,
@@ -841,14 +840,14 @@ class Context extends EventEmitter {
 
         // Notify affected workspaces so M2 tree views can refresh lock state
         try {
-            this.#workspace.emit('context.path.changed', { contextId: this.#id, workspaceName: this.#workspace.name });
+            this.#workspace.emit('context.path.changed', { contextId: this.#id, workspaceName: this.#workspace.name, treeName: this.#tree.name });
         } catch (err) {
             logger.warn(`Context ${this.#id}: failed to emit context.path.changed: ${err.message}`);
         }
 
         // Emit the change event (include previousUrl so consumers know what path was vacated)
         logger.debug(`📋 Context: Emitting context.url.set event for context ${this.#id}, new URL: ${this.#url}`);
-        this.emit('context.url.set', { id: this.#id, url: this.#url, previousUrl });
+        this.emit('context.url.set', { id: this.#id, url: this.#url, treeId: this.#treeId, previousUrl });
 
         // Save changes to index
         await this.#contextManager.saveContext(this.#userId, this);
@@ -901,7 +900,7 @@ class Context extends EventEmitter {
         if (this.#isLocked) {
             throw new Error('Context is locked');
         }
-        const tree = this.#workspace.getContextTree(nameOrId);
+        const tree = this.#workspace.getTree(nameOrId);
         this.#tree = tree;
         this.#treeId = tree.id;
         this.#updatedAt = new Date().toISOString();
@@ -977,7 +976,7 @@ class Context extends EventEmitter {
                     ? this.#workspace.getDirectoryTree(this.#treeId)
                     : this.#workspace.getContextTree(this.#treeId);
             } catch {
-                this.#tree = this.#workspace.getDefaultContextTree();
+                this.#tree = this.#workspace.getDefaultDirectoryTree();
                 this.#treeId = this.#tree?.id || null;
             }
 
@@ -1048,7 +1047,7 @@ class Context extends EventEmitter {
         ]);
 
         const result = await workspace.put(document, {
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features: [...features],
             emitEvent: options.emitEvent,
         });
@@ -1058,7 +1057,7 @@ class Context extends EventEmitter {
             contextId: this.#id,
             id: documentId,
             document,
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features,
             workspaceId: this.#workspace.id,
             timestamp: new Date().toISOString(),
@@ -1083,7 +1082,7 @@ class Context extends EventEmitter {
         ]);
 
         const result = await workspace.putMany(documentArray, {
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features: [...features],
             emitEvent: options.emitEvent,
         });
@@ -1095,7 +1094,7 @@ class Context extends EventEmitter {
         this.emit('document.inserted', {
             contextId: this.#id,
             documentIds,
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features,
             workspaceId: this.#workspace.id,
             timestamp: new Date().toISOString(),
@@ -1164,7 +1163,7 @@ class Context extends EventEmitter {
 
         const contextSelector = this.#buildContextSelector(this.#contextBitmapArray);
         return await workspace.hasByChecksumString(checksum, {
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features,
         });
     }
@@ -1177,14 +1176,14 @@ class Context extends EventEmitter {
 
         const contextSelector = this.#buildContextSelector(this.#contextBitmapArray);
         const result = await workspace.unlink(documentId, {
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features,
         }, options);
 
         this.emit('document.removed', {
             contextId: this.#id,
             id: documentId,
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features,
             workspaceId: this.#workspace.id,
             timestamp: new Date().toISOString(),
@@ -1215,7 +1214,7 @@ class Context extends EventEmitter {
         ]);
 
         const result = await workspace.linkMany(numericDocumentIdArray, {
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features: [...features],
             emitEvent: options.emitEvent,
         });
@@ -1223,7 +1222,7 @@ class Context extends EventEmitter {
         this.emit('document.inserted', {
             contextId: this.#id,
             documentIds: numericDocumentIdArray,
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features,
             workspaceId: this.#workspace.id,
             timestamp: new Date().toISOString(),
@@ -1244,14 +1243,14 @@ class Context extends EventEmitter {
         const numericDocumentIdArray = parseDocumentIdArray(documentIdArray, 'Document ID array');
         const contextSelector = this.#buildContextSelector(this.#contextBitmapArray);
         const result = await workspace.unlinkMany(numericDocumentIdArray, {
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features,
         }, options);
 
         this.emit('document.removed.batch', {
             contextId: this.#id,
             documentIds: numericDocumentIdArray,
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features,
             workspaceId: this.#workspace.id,
             timestamp: new Date().toISOString(),
@@ -1309,7 +1308,7 @@ class Context extends EventEmitter {
 
         const contextSelector = this.#buildContextSelector(this.#contextBitmapArray);
         return await workspace.has(id, {
-            context: contextSelector,
+            [this.#tree.type]: contextSelector,
             features: featureArray,
         });
     }
@@ -1368,7 +1367,7 @@ class Context extends EventEmitter {
         const composed = applyContextSpec === false || this.#liveQuery ? bound : this.#composeWithCanvasSpec(bound);
         const querySpec = {
             // `currentPathOnly`: what is filed at the context's own path, not at its deeper paths.
-            context: currentPathOnly
+            [this.#tree.type]: currentPathOnly
                 ? { ...(this.#buildContextSelector(this.#buildMergedContextArray(options)) ?? { tree: this.#treeId, path: '/' }), currentPathOnly: true }
                 : this.#buildContextSelector(this.#buildMergedContextArray(options)),
             features: composed.features, filters: composed.filters,
@@ -1468,7 +1467,7 @@ class Context extends EventEmitter {
         if (featureArray && featureArray.length > 0) {
             const contextSelector = this.#buildContextSelector(this.#contextBitmapArray);
             const matchesAttributes = await workspace.has(documentInContext.id, {
-                context: contextSelector,
+                [this.#tree.type]: contextSelector,
                 features: featureArray,
             });
             if (!matchesAttributes) {

@@ -1,5 +1,5 @@
-// Mirror a storage backend's folder structure into the workspace's context
-// tree ("virtual directory tree"). The server already mirrors every mount 1:1
+// Mirror a storage backend's folder structure into the workspace's virtual
+// directory tree. The server already mirrors every mount 1:1
 // into the dedicated backends tree (/<driver>/<address>/…); this lib copies
 // that skeleton into the tree you actually navigate and link documents into,
 // so a folder created on disk (or on the NAS / Drive mount) shows up as a
@@ -20,7 +20,7 @@ export const DEFAULTS = {
     /** Backend to mirror — a key of the workspace's data backends. */
     backend: 'workspace:home',
     /**
-     * Tree path the backend root maps to. Context tree by default ('/' = tree
+     * Tree path the backend root maps to. Directory tree by default ('/' = tree
      * root, '/home' = nest under /home); qualify to pick another tree:
      * 'dir:/' mirrors into the directory tree, 'ctx:/x' is the explicit form.
      */
@@ -39,14 +39,13 @@ export const DEFAULTS = {
 };
 
 // 'dir:/bar' → the directory tree + '/bar'; '<tree name>:/x' → that tree;
-// 'ctx:/x' or a bare path → the default context tree (`tree` undefined, which
-// is what ctx.paths takes for it).
+// A bare path uses the primary directory tree.
 function resolveTargetTree(target) {
     const raw = String(target || '/');
     const qualifier = raw.match(/^([A-Za-z][\w-]*):(?=\/|$)/);
-    if (!qualifier) { return { tree: undefined, label: 'context', target: raw || '/' }; }
+    if (!qualifier) { return { tree: undefined, label: 'directory', target: raw || '/' }; }
     const name = ({ ctx: 'context', dir: 'directory' })[qualifier[1]] || qualifier[1];
-    return { tree: name === 'context' ? undefined : name, label: name, target: raw.slice(qualifier[0].length) || '/' };
+    return { tree: name, label: name, target: raw.slice(qualifier[0].length) || '/' };
 }
 
 // Manual runs (webui Run / POST /hooks/run) may carry the config in the

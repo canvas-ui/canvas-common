@@ -34,7 +34,7 @@ export default async function workspacePinsRoutes(fastify) {
   // Exactly one of path / document; the model names both when that is wrong.
   const pinAddress = {
     path: { type: 'string', minLength: 1, description: 'Tree path to pin, e.g. /work/project' },
-    tree: { type: 'string', description: 'Tree of the path (default: context)' },
+    tree: { type: 'string', description: 'Tree of the path (default: directory)' },
     document: { type: ['integer', 'string'], description: 'Document id to pin instead of a path' },
   };
 
@@ -94,7 +94,7 @@ export default async function workspacePinsRoutes(fastify) {
       if ((path == null) === (document == null)) {
         return send(reply, new ResponseObject().badRequest('Unpin needs exactly one of "path" (with optional "tree") or "document"'));
       }
-      const address = document != null ? { document } : { path, tree: tree || 'context' };
+      const address = document != null ? { document } : { path, tree: tree || 'directory' };
       const removed = request.workspace.removePin(address);
       const label = document != null ? `document ${document}` : `${address.tree}:${path}`;
       if (!removed) return send(reply, new ResponseObject().notFound(`No pin for ${label}`));

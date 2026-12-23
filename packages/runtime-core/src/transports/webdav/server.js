@@ -638,7 +638,7 @@ export class WebDAVHandler {
   // ── Virtual tree handlers ──────────────────────────────────────────────
 
   async _handleVirtual(res, { method, prefix, rel, vRel, workspace, headers, body, vfs: prebuiltVfs, treeType, resolveTarget }) {
-    const vfs = prebuiltVfs || new TreeFS(workspace, workspace.getDefaultContextTree());
+    const vfs = prebuiltVfs || new TreeFS(workspace, workspace.getDefaultDirectoryTree());
 
     try {
       switch (method) {

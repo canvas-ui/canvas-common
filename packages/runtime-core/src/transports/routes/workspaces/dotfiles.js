@@ -25,8 +25,10 @@ export default async function workspaceDotfilesRoutes(fastify, _options) {
     return { workspace, userId };
   };
 
-  const getContextTreeSelector = (workspace, source = {}, fallbackPath = '/') =>
-    workspace.getContextTreeSelector(source?.context ?? fallbackPath, source?.treeNameOrTreeId ?? null);
+  function treeScope(workspace, source) {
+    const tree = workspace.getTree(source.treeNameOrTreeId);
+    return { [tree.type]: { tree: tree.id, path: source.context ?? '/' } };
+  }
 
   function buildAttributes(query) {
     const { allOf, noneOf, anyOf } = query;
@@ -69,12 +71,12 @@ export default async function workspaceDotfilesRoutes(fastify, _options) {
   }, async (request, reply) => {
     try {
       const { workspace } = extractRequestInfo(request);
-      const contextSelector = getContextTreeSelector(workspace, request.query, '/');
+      const contextSelector = treeScope(workspace, request.query);
       const attrs = buildAttributes(request.query) || {};
       const allOf = ['data/schema/dotfile', ...(attrs.allOf || [])];
 
       const documents = await workspace.list({
-        context: contextSelector,
+        ...contextSelector,
         attributes: { ...attrs, allOf },
         filters: [],
         limit: request.query.limit,
@@ -119,7 +121,7 @@ export default async function workspaceDotfilesRoutes(fastify, _options) {
   }, async (request, reply) => {
     try {
       const { workspace } = extractRequestInfo(request);
-      const contextSelector = getContextTreeSelector(workspace, request.body, '/');
+      const contextSelector = treeScope(workspace, request.body);
       const dotfilesInput = request.body.dotfiles;
       const dotfileArray = Array.isArray(dotfilesInput) ? dotfilesInput : [dotfilesInput];
       const documentArray = dotfileArray.map(({ type, ...data }) => ({
@@ -128,7 +130,7 @@ export default async function workspaceDotfilesRoutes(fastify, _options) {
       }));
 
       const inserted = await workspace.putMany(documentArray, {
-        context: contextSelector,
+        ...contextSelector,
         features: ['data/schema/dotfile', ...stripDeviceFeatureTags(request.body.features || [])],
       });
 
@@ -178,7 +180,7 @@ export default async function workspaceDotfilesRoutes(fastify, _options) {
     try {
       const { workspace } = extractRequestInfo(request);
       const result = await workspace.putMany(request.body.documents, {
-        context: getContextTreeSelector(workspace, request.body, '/'),
+        ...treeScope(workspace, request.body),
       });
       const responseObject = new ResponseObject().updated(result, 'Dotfiles updated successfully');
       return reply.code(responseObject.statusCode).send(responseObject.getResponse());

@@ -12,7 +12,7 @@ export const backend = {
     ':address': { description: 'The backend\'s address from backend_list.' },
 };
 
-export const tree = { ':treeNameOrTreeId': { name: 'tree', description: 'Tree name or id from tree_list. Omit for the default context tree.' } };
+export const tree = { ':treeNameOrTreeId': { name: 'tree', description: 'Tree name or id from tree_list. Omit for the primary directory tree.' } };
 
 export const treePath = { '*': { name: 'path', description: 'Absolute path in the tree, e.g. /work/projects.' } };
 
@@ -22,5 +22,5 @@ export const document = { ':docId': { name: 'documentId', type: 'integer', descr
 export const documentPath = {
     context: { name: 'path', description: 'Absolute tree path, e.g. /work/projects. In a context tree /a/b selects documents in both a and b.' },
     treeNameOrTreeId: { name: 'tree', description: 'Tree name or id from tree_list. Omit for a default tree; see treeType.' },
-    treeType: { description: 'Only when tree is omitted: directory selects the default directory tree (folders with exact membership) instead of the default context tree.' },
+    treeType: { description: 'When tree is omitted the default is directory. Select context only for a workspace that has a context tree.' },
 };

@@ -10,7 +10,7 @@ function pickDefined(data = {}) {
 
 /**
  * The devices of a workspace: one `data/schema/device` document per device
- * that works with it, filed at the context root. It names the device for
+ * that works with it, filed at the directory root. It names the device for
  * `file://<deviceId>/…` locations, and synapsd derives its `device/*` bitmaps
  * from it (so "apps on work-laptop" is a bitmap op over Application
  * documents). `data.mirror` holds what the device last reported about its
@@ -25,10 +25,10 @@ export default class WorkspaceDevices {
 
     constructor(workspace) { this.#workspace = workspace; }
 
-    #rootContext() { return this.#workspace.getContextTreeSelector('/'); }
+    #rootDirectory() { return this.#workspace.getDirectoryTreeSelector('/'); }
 
     async list({ limit = LIST_LIMIT, offset, page } = {}) {
-        return this.#workspace.list({ context: this.#rootContext(), attributes: { allOf: [DEVICE_SCHEMA] }, limit, offset, page });
+        return this.#workspace.list({ directory: this.#rootDirectory(), attributes: { allOf: [DEVICE_SCHEMA] }, limit, offset, page });
     }
 
     async find(deviceId) {
@@ -120,7 +120,7 @@ export default class WorkspaceDevices {
         // No device/* asserted here: synapsd derives a Device document's own
         // id/os/arch/type keys from this row (Device.getFeatureBitmapArray), which
         // is what makes them survive a rebuild and untick on an OS upgrade.
-        const options = { context: this.#rootContext(), attributes: { allOf: [DEVICE_SCHEMA] } };
+        const options = { directory: this.#rootDirectory(), attributes: { allOf: [DEVICE_SCHEMA] } };
         if (existing?.id) {
             await this.#workspace.put({ id: existing.id, data }, options);
             return { id: existing.id, created: false, data };

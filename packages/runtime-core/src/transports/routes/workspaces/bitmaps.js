@@ -73,7 +73,7 @@ export default async function workspaceBitmapRoutes(fastify, _options) {
 
       const binding = request.resourceToken;
       const scope = binding?.type === 'agent' && binding.basePath && binding.basePath !== '/'
-        ? { context: workspace.getContextTreeSelector(binding.basePath) } : undefined;
+        ? { directory: { ...workspace.getDirectoryTreeSelector(binding.basePath), recursive: true } } : undefined;
       const bitmaps = await workspace.listBitmaps('', {
         scope,
         includeData: request.query.includeData === true,

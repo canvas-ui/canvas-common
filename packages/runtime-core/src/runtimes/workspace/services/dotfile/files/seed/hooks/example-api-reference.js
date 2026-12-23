@@ -18,7 +18,7 @@ export default async function hook({
                   // reads that ask the workspace: await workspace.get(id) / .list(spec) /
                   // .search(spec) / .listTrees() / .listDocumentPlacements(id) /
                   // .getBackendShape(backend) / .getBackendTreeRoot(backend)
-  _paths,          // tree paths; `tree` is a tree name, the default context tree without one:
+  _paths,          // tree paths; `tree` is a tree name, the primary directory tree without one:
                   //   paths.list(tree?) / paths.exists(path, tree?) / paths.insert(path, tree?) /
                   //   paths.remove(path, { tree?, recursive? })
   logger,         // debug/info/warn/error; lines land in the server log and the run's trace

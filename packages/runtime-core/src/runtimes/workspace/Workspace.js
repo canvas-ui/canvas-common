@@ -1,3 +1,4 @@
+import { saveCanvasMenu } from './db/canvas-menu.js';
 import EventEmitter from 'eventemitter2';
 import WorkspaceCrypto, { protectionError, redactSecrets } from './security/WorkspaceCrypto.js';
 import { workspaceStopped } from './runtime/errors.js';
@@ -253,6 +254,8 @@ class Workspace extends EventEmitter {
             stage('database.open');
             this.#runtime.state.db = new Db({
                 path: dbPath,
+                defaultTrees: [{ name: Workspace.DIRECTORY_TREE_NAME, type: Workspace.DIRECTORY_TYPE,
+                    settings: { protected: true, linkContextRoot: false } }],
                 backupOnOpen: false,
                 backupOnClose: false,
                 // synapsd owns no model; if the inferd service is present, hand it
@@ -295,7 +298,6 @@ class Workspace extends EventEmitter {
             stage('database.initialize');
             await this.#runtime.operations.run('start.database', () => this.#runtime.state.db.start());
             stage('trees.initialize');
-            await this.#runtime.operations.run('start.context-tree', () => this.#runtime.trees.ensureContextTree());
             await this.#runtime.operations.run('start.directory-tree', () => this.#runtime.trees.ensureDirectoryTree());
             await this.#runtime.operations.run('start.backends-tree', () => this.#runtime.trees.ensureBackendsTree());
             stage('inference.register');
@@ -396,6 +398,7 @@ class Workspace extends EventEmitter {
                 await this.#runtime.manifest.stop();
                 this.#runtime.transactions.stop();
                 await this.#runtime.transactions.flush();
+                await saveCanvasMenu(this).catch(err => this.#runtime.state.logger.warn({ err, workspaceId: this.id }, 'Could not save canvas menu'));
                 await this.#runtime.state.db.shutdown();
                 await this.#runtime.transactions.flush();
                 this.#runtime.state.db = null;

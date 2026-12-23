@@ -1,3 +1,4 @@
+import { readCanvasMenu } from '../../../runtimes/workspace/db/canvas-menu.js';
 import { workspaceErrorResponse } from '../../../runtimes/workspace/runtime/errors.js';
 'use strict';
 
@@ -133,6 +134,18 @@ export default async function workspaceLifecycleRoutes(fastify, _options) {
     }
     return workspaceId;
   }
+
+  // The menu is available while stopped without loading the tree or launching a child.
+  fastify.get('/canvas-menu', {
+    onRequest: [fastify.authenticate, requireWorkspaceRead()],
+  }, async (request, reply) => {
+    if (request.resourceToken?.type === 'agent') {
+      return reply.code(403).send(new ResponseObject().forbidden('Use canvas_list for canvases in the agent binding').getResponse());
+    }
+    const workspace = request.workspace;
+    const rows = workspace.status === 'inactive' ? await readCanvasMenu(workspace.rootPath, workspace.id) : [];
+    return new ResponseObject().found(rows, 'Stopped workspace canvas menu').getResponse();
+  });
 
   // Get workspace status
   fastify.get('/status', {
