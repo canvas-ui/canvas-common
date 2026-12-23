@@ -288,6 +288,7 @@ class Workspace extends EventEmitter {
                 // policy planner, which plans the documents a write named.
                 onJournal: (entry) => {
                     this.#runtime.transactions.record(entry); this.#runtime.manifest.record(entry);
+                    this.#runtime.trees.projections.written(entry);
                     this.#runtime.state.storagePolicyService?.documentsWritten(entry);
                 },
                 slowWriteMs: Number(process.env.CANVAS_SLOW_WRITE_MS) || 1000,
@@ -303,6 +304,7 @@ class Workspace extends EventEmitter {
             stage('inference.register');
             this.#bindRuntimeEvents();
             this.#runtime.transactions.start();
+            await this.#runtime.trees.projections.start();
             this.#runtime.inference.registerInferd();
             // Resume interrupted embedding: the inferd queue is in-memory, so a
             // restart mid-ingest strands docs in the durable bitmap ledger until
@@ -363,6 +365,7 @@ class Workspace extends EventEmitter {
             await Promise.allSettled([...this.#runtime.state.embedEligibilityPending]);
             await this.#runtime.manifest.stop().catch(() => {});
             this.#unbindRuntimeEvents();
+            await this.#runtime.trees.projections.stop();
             try { await this.#runtime.state.db?.shutdown(); } catch { /* continue cleanup */ }
             this.#runtime.state.db = null;
             this.#runtime.state.crypto.stop();
@@ -393,6 +396,7 @@ class Workspace extends EventEmitter {
             await this.#runtime.integrations.stopStoredIndex();
             await this.#runtime.contacts.stopContactExtraction();
             if (this.#runtime.state.db) {
+                await this.#runtime.trees.projections.stop();
                 this.#unbindRuntimeEvents();
                 // Queued entries name documents by id: write them while the database can still be read.
                 await this.#runtime.manifest.stop();
@@ -483,6 +487,7 @@ class Workspace extends EventEmitter {
             if (!eventPayload.workspaceId) eventPayload.workspaceId = workspace.id;
             if (!eventPayload.source) eventPayload.source = source;
 
+            workspace.#runtime.trees.projections.treeChanged(eventName, eventPayload);
             workspace.emit(eventName, eventPayload);
         };
 

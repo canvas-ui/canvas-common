@@ -28,7 +28,7 @@ test('an empty surface and data-only updates pass', () => {
 test('problems name what to write instead', () => {
     const problems = (components, dataModel) => a2uiProblems({ components, ...(dataModel !== undefined ? { dataModel } : {}) });
     assert.match(problems([{ id: 'title', component: 'Text', text: 'x' }])[0], /needs a component with id "root"/);
-    assert.match(problems([{ id: 'root', component: 'Chart' }])[0], /"Chart" is not a component\. Use one of: .*DataTable/);
+    assert.match(problems([{ id: 'root', component: 'Unknown' }])[0], /"Unknown" is not a component\. Use one of: .*DataTable/);
     assert.match(problems([{ id: 'root', component: 'Text', label: 'x', text: 'y' }])[0], /Text has no property "label"\. It takes: text, variant, weight/);
     assert.match(problems([{ id: 'root', component: 'Text' }])[0], /Text needs "text"/);
     assert.match(problems([{ id: 'root', component: 'Text', text: 'x', variant: 'h1' }])[0], /Text\.variant must be one of: caption, body/);
@@ -54,4 +54,19 @@ test('bindings and calls are not checked as literals', () => {
 test('the widget validator rejects a surface too large to store', () => {
     const rows = Array.from({ length: 500 }, (_, index) => ({ id: index, text: 'x'.repeat(600) }));
     assert.match(widgetProblems('a2ui', { dataModel: { rows } })[0], /a surface takes at most 256 KB/);
+});
+
+test('interactive surfaces, chart data and action targets', () => {
+    const check = component => widgetProblems('a2ui', { components: [{ id: 'root', ...component }] });
+    for (const component of [
+        { component: 'Approval', actionId: 'pa_123' },
+        { component: 'EmailReply', documentId: 5, text: 'Ready' },
+        { component: 'Chart', kind: 'bar', points: [{ label: 'May', value: 10 }] },
+        { component: 'MediaPlayer', documentIds: { '@path': '/music/ids' } },
+        { component: 'DataSource', name: 'music' },
+    ]) assert.deepEqual(check(component), []);
+    assert.match(check({ component: 'Approval', url: '/send' })[0], /no property/);
+    assert.match(check({ component: 'Chart', kind: 'line', points: [1] })[0], /Chart.points/);
+    assert.match(check({ component: 'DataSource', name: '__proto__' })[0], /identifier/);
+    assert.match(check({ component: 'EmailReply', documentId: 1.5, text: '' })[0], /integer/);
 });

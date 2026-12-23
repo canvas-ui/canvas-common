@@ -46,7 +46,7 @@ History: transaction_list shows what came into a workspace and what was changed,
 
 If a connector lacks a tool or shows stale arguments, use api_route_list with its tool name as filter and schemas:true to read the live tool definitions and REST contracts. Use api_request for the corresponding REST call. For a backfill preview always send dryRun:true explicitly via REST.
 
-Automation: hook_list and hook_get show the rules and hook scripts, hook_run_list and hook_run_get what they did, hook_explain why a rule did or did not act on a document. They answer an agent token only as far as the workspace allows (GET …/hooks/settings shows yourAccess); actions waiting for approval are confirmed by the user, never by an agent.
+Automation: hook_list and hook_get show the rules and hook scripts, hook_run_list and hook_run_get what they did, hook_explain why a rule did or did not act on a document. They answer an agent token only as far as the workspace allows (GET …/hooks/settings shows yourAccess); actions waiting for approval are confirmed by the user, never by an agent. For an ad hoc yes/no question use approval_request, show its actionId in a canvas Approval component, and read the answer with approval_get. A question runs no actions.
 
 Everything else (adding or changing backends, shares, rules, tokens, sync) is reachable with api_route_list and api_request.`;
 

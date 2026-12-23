@@ -83,6 +83,7 @@ class HookService extends EventEmitter {
     #debounce = new Map(); // key -> { timer, payloads }
     #runLog = null;
     #pending = null;
+    #deciding = new Set();
     #bulkDecision = null;
     #paused = false;
     #inflight = new Set();
@@ -487,12 +488,17 @@ class HookService extends EventEmitter {
      * @returns {Object} the superseding record
      */
     async decidePending(actionId, { decision, amend = null, decidedBy = null } = {}) {
-        const workspace = this.#workspace;
         const store = this.pending;
         if (!store) { throw new Error('Pending-action store unavailable'); }
-        const record = await store.get(actionId);
-        if (!record) { throw new Error(`Pending action ${actionId} not found`); }
-        return this.#decide(record, { decision, amend, decidedBy });
+        if (this.#bulkDecision?.state === 'running' || this.#deciding.has(actionId)) { throw new Error('Decision already in progress'); }
+        this.#deciding.add(actionId);
+        try {
+            const record = await store.get(actionId);
+            if (!record) { throw new Error(`Pending action ${actionId} not found`); }
+            return await this.#decide(record, { decision, amend, decidedBy });
+        } finally {
+            this.#deciding.delete(actionId);
+        }
     }
 
     async #decide(record, { decision, amend = null, decidedBy = null }) {
@@ -512,6 +518,12 @@ class HookService extends EventEmitter {
             throw new Error(`Action ${actionId} is ${record.status} — only pending or failed actions can be approved`);
         }
 
+        if (record.handlerType === 'question') {
+            const next = store.supersede(record, { status: 'approved', decidedAt: new Date().toISOString(), decidedBy });
+            if (!next) { throw new Error(`The decision for ${actionId} could not be recorded`); }
+            workspace.emit('action.approved', { workspaceId: workspace.id, actionId, origin: 'user', depth: 0 });
+            return next;
+        }
         const amended = amend ? applyAmendments(record, amend) : record;
 
         if (amended.actions.some(action => action.recursive === true) && !amended.pathMatch) {
@@ -614,8 +626,8 @@ class HookService extends EventEmitter {
         if (decision !== 'approve' && decision !== 'decline') { throw new Error(`Unknown decision "${decision}"`); }
         if (nothingToDo && decision !== 'decline') { throw new Error('Only a decline can be limited to actions with nothing to do'); }
         if (!this.pending) { throw new Error('Pending-action store unavailable'); }
-        if (this.#bulkDecision?.state === 'running') {
-            throw Object.assign(new Error('A bulk decision is already running'), { statusCode: 409 });
+        if (this.#deciding.size || this.#bulkDecision?.state === 'running') {
+            throw Object.assign(new Error('A decision is already running'), { statusCode: 409 });
         }
         const progress = {
             decision, handler, nothingToDo, state: 'running', startedAt: new Date().toISOString(),

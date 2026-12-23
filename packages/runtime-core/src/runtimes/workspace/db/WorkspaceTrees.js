@@ -1,3 +1,4 @@
+import DirectoryProjections from './DirectoryProjections.js';
 import { availableLocations } from '@augmentd-labs/canvas-synapsd/src/utils/document-locations.js';
 import { normalizeBackendsTreePath } from '../../../utils/backend-documents.js';
 import { parseLocationUrl } from '@augmentd-labs/canvas-synapsd/src/utils/path-helpers.js';
@@ -9,7 +10,12 @@ import { STORED_DRIVERS } from '../storage/index/contracts.js';
 export default class WorkspaceTrees {
     #workspace;
     #runtime;
-    constructor(workspace, runtime) { this.#workspace = workspace; this.#runtime = runtime; }
+    projections;
+    constructor(workspace, runtime) {
+        this.#workspace = workspace;
+        this.#runtime = runtime;
+        this.projections = new DirectoryProjections(runtime);
+    }
 
     getTree(nameOrId) {
         const tree = nameOrId
@@ -25,7 +31,7 @@ export default class WorkspaceTrees {
 
     async createTree(name, type = Workspace.DIRECTORY_TYPE, options = {}) {
         const db = this.#runtime.getActiveDb();
-        const { projectFrom, ...treeOptions } = options;
+        const { projectFrom, follow = true, ...treeOptions } = options;
         if (name === Workspace.CONTEXT_TREE_NAME && type !== Workspace.CONTEXT_TYPE) {
             throw Object.assign(new Error('The name "context" requires a context tree'), { statusCode: 400 });
         }
@@ -40,30 +46,10 @@ export default class WorkspaceTrees {
         if (!folder || folder.type === 'canvas') {
             throw Object.assign(new Error(`Directory folder not found: ${root}`), { statusCode: 404 });
         }
-        // A projection is a one-time view of the existing IDs. Preserve the
-        // directory paths, including empty folders. Canvas views are not folders.
+        if (follow) treeOptions.settings = { ...treeOptions.settings, directoryProjection: { nodeId: folder.id, path: root } };
         const created = await db.createTree(name, type, treeOptions);
         try {
-            const target = db.getTree(created.id);
-            const pending = [root];
-            while (pending.length) {
-                const path = pending.pop();
-                if (path !== '/') {
-                    const result = await target.insertPath(path);
-                    if (result?.error) throw new Error(result.error);
-                }
-                const ids = await source.memberIds(path);
-                for (let offset = 0; offset < ids.length; offset += 500) {
-                    const result = await db.link(ids.slice(offset, offset + 500), {
-                        context: { tree: created.id, path }, emitEvent: false,
-                    });
-                    if (result.failed.length) throw new Error(result.failed[0].error);
-                }
-                for (const child of await source.listDirectories(path)) {
-                    const childPath = path === '/' ? `/${child}` : `${path}/${child}`;
-                    if (source.getLayerForPath(childPath)?.type !== 'canvas') pending.push(childPath);
-                }
-            }
+            await this.projections.populate(created.id, folder.id, follow);
             return created;
         } catch (error) {
             await db.deleteTree(created.id);
@@ -78,7 +64,10 @@ export default class WorkspaceTrees {
 
     async destroyTree(nameOrId) {
         this.#assertTreeNotReserved(nameOrId, 'delete');
-        return await this.#runtime.getActiveDb().deleteTree(nameOrId);
+        const db = this.#runtime.getActiveDb();
+        const tree = db.getTree(nameOrId);
+        if (tree) await this.projections.forget(tree.id);
+        return db.deleteTree(nameOrId);
     }
 
     // The two structural trees (and any tree flagged settings.protected) are

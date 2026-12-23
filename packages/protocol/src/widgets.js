@@ -123,7 +123,7 @@ export const WIDGETS = Object.freeze({
     },
     a2ui: {
         title: 'A2UI surface',
-        description: 'An interface the agent composes: text, rows and columns, cards, tabs, images, buttons and Canvas components (a data table, e-mails, documents), as one A2UI v1.0 surface. Use it to show data the other widgets cannot, such as a summary table. The a2ui field of this entry lists the components and how to write them.',
+        description: 'An interface the agent composes: text, rows and columns, cards, tabs, images, charts, live queries, weather, maps, media controls, editable email replies and approvals, as one A2UI v1.0 surface. Use it to show data the other widgets cannot, such as a summary table. The a2ui field of this entry lists the components and how to write them.',
         size: { w: 6, h: 6, minW: 2, minH: 2 },
         mobileHeight: 0.8,
         config: config({

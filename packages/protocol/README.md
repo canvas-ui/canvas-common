@@ -34,3 +34,53 @@ Encoding parity note: builders encode exactly the segments the existing clients
 encode (`driver`, `address`, tree names) and pass hierarchical paths (hook
 paths, tree paths, schema ids) through raw, because the server routes them via
 splats. Do not "fix" this by encoding everything.
+
+## Interactive A2UI surfaces
+
+Read the `a2ui` entry of `canvas_widget_list` for component properties. Put a
+flat component list and the initial data model in one widget config. For
+example, after resolving two audio documents from the user's Music folder,
+replace the sample IDs with those workspace IDs.
+
+```json
+{
+  "type": "a2ui",
+  "config": {
+    "components": [
+      { "id": "root", "component": "Column", "children": ["top", "cars", "trend"] },
+      { "id": "top", "component": "Row", "children": ["weather", "player"] },
+      { "id": "weather", "component": "Weather", "label": "Nice", "latitude": 43.7, "longitude": 7.26, "weight": 1 },
+      { "id": "player", "component": "MediaPlayer", "documentIds": { "@path": "/playlist" }, "weight": 1 },
+      { "id": "cars", "component": "ImageGallery", "documentIds": [103, 104] },
+      { "id": "trend", "component": "Chart", "kind": "line", "points": { "@path": "/samples" } }
+    ],
+    "dataModel": {
+      "playlist": [101, 102],
+      "samples": [{ "label": "Mon", "value": 18 }, { "label": "Tue", "value": 21 }]
+    }
+  }
+}
+```
+
+A `canvas_widget_update` with `config.dataModel` replaces the stored model.
+Include the other published keys when updating a series. Canvas applies
+only changed top-level keys to the running surface. Leave keys owned by
+`DataSource` out of the published model. A source queries the current canvas
+and refreshes every minute while visible. Weather sends its coordinates to
+Open-Meteo and refreshes every 15 minutes. Maps request OpenStreetMap tiles.
+
+Use `approval_request` with a workspace, title, optional summary and optional
+`ttlMinutes` (default 1440). Put its returned `actionId` in an `Approval`
+component. Read the stored answer with `approval_get`. Only a signed-in user
+can answer. Questions record an answer without running a command. An existing
+pending rule action runs its saved actions when approved.
+
+Use `EmailReply` with an email `documentId` and plain `text`. Canvas resolves
+the sender and recipients, and the user edits and sends the reply. Edits
+stay on the user's device. A public share hides the entire surface if it
+contains an `Approval`, `EmailReply` or `McpApp`, including all bound data.
+
+`McpApp` opens a self-contained HTML document by ID on a user tap. The
+sandbox receives `input` as MCP Apps tool arguments. It has no Canvas tool
+bridge, account access or external resource loading. Use the native controls
+for workspace operations.

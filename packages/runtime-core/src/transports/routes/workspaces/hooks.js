@@ -340,7 +340,38 @@ export default async function workspaceHooksRoutes(fastify) {
     }
   });
 
+  fastify.post('/pending/questions', {
+    onRequest: [fastify.authenticate, requireWorkspaceWrite(), requireAutomation('propose')],
+    config: { mcp: {
+      name: 'approval_request',
+      description: 'Ask a user for a yes/no decision. Display the returned actionId in an A2UI Approval component and check approval_get for the answer. The decision records consent to the displayed question only and executes nothing.',
+      args: arg.workspace,
+    } },
+    schema: { body: {
+      type: 'object', additionalProperties: false, required: ['title'],
+      properties: {
+        title: { type: 'string', minLength: 1, maxLength: 200, pattern: '\\S' },
+        summary: { type: 'string', maxLength: 2000 },
+        ttlMinutes: { type: 'integer', minimum: 1, maximum: 10080, default: 1440 },
+      },
+    } },
+  }, async (request, reply) => {
+    const { title, summary, ttlMinutes } = request.body;
+    const record = await request.workspace.hooks.proposePending({
+      handlerType: 'question', handler: 'approval_request', title, summary,
+      ttl: ttlMinutes * 60000, actions: [],
+    });
+    const response = record ? new ResponseObject().success(record, 'Decision requested')
+      : new ResponseObject().serverError('Could not save the question');
+    return reply.code(response.statusCode).send(response.getResponse());
+  });
+
   fastify.get('/pending/:actionId', {
+    config: { mcp: {
+      name: 'approval_get',
+      description: 'Read one pending action or question and its current status. Only a user can approve or decline.',
+      args: { ...arg.workspace, ':actionId': { description: 'actionId from approval_request or a pending action.' } },
+    } },
     onRequest: [fastify.authenticate, requireWorkspaceRead(), requireAutomation('read')],
   }, async (request, reply) => {
     try {

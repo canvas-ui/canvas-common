@@ -30,7 +30,46 @@ const documentIdsProperty = what => ({
 const limitProperty = (what, defaultValue) => ({ type: 'integer', minimum: 1, maximum: 200, default: defaultValue, description: `How many ${what} to show at most.` });
 
 /** Canvas components, in the catalog's JSON Schema form. */
+function component(name, description, properties, required = []) {
+    return {
+        type: 'object', description,
+        properties: { component: { const: name }, ...properties, weight: { $ref: '#/$defs/Weight' } },
+        required: ['component', ...required],
+    };
+}
+
+const dynamic = { $ref: 'common_types.json#/$defs/DynamicValue' };
+const text = { $ref: 'common_types.json#/$defs/DynamicString' };
+const coordinates = { latitude: { type: 'number', minimum: -90, maximum: 90 }, longitude: { type: 'number', minimum: -180, maximum: 180 } };
 const CANVAS_COMPONENTS = {
+    McpApp: component('McpApp', 'Open a self-contained MCP Apps HTML resource stored as a workspace document. Pass a JSON object as input. The app receives tool input only, with no tool access. Use native Canvas components for privileged actions.', {
+        documentId: { type: 'integer', minimum: 1 }, input: dynamic,
+    }, ['documentId']),
+    Chart: component('Chart', 'Interactive chart with tooltips. points is an array of {label: string, value: number}, up to 1000 points. Use a binding for live updates. For graph edges add group (target node, label is the source); for heatmap cells add group (row, label is the column).', {
+        kind: { enum: ['line', 'bar', 'pie', 'scatter', 'graph', 'heatmap'] }, points: dynamic, title: text,
+    }, ['kind', 'points']),
+    Metric: component('Metric', 'A labelled value with optional trend text and sparkline history (array of {label, value}).', { label: text, value: dynamic, trend: text, history: dynamic }, ['label', 'value']),
+    Weather: component('Weather', 'Current temperature and wind, refreshed every 15 minutes from Open-Meteo. Coordinates are sent to Open-Meteo.', {
+        ...coordinates, label: text,
+    }, ['latitude', 'longitude', 'label']),
+    Map: component('Map', 'Pan and zoom an OpenStreetMap location. The label opens on tap.', {
+        ...coordinates, label: text,
+    }, ['latitude', 'longitude', 'label']),
+    ImageGallery: component('ImageGallery', 'Workspace image document ids in display order. Tap to open or browse.', {
+        documentIds: documentIdsProperty('display'),
+    }, ['documentIds']),
+    MediaPlayer: component('MediaPlayer', 'Play, pause, skip and select workspace tracks. For a virtual folder, look up playable documents first and pass their ids in playlist order. Omit documentIds for this canvas.', {
+        documentIds: documentIdsProperty('play'), documentId: { type: 'integer', minimum: 1 }, autoplay: { type: 'boolean' },
+    }),
+    EmailReply: component('EmailReply', 'User-editable plain text reply to an email document with To, Cc, Bcc and Send. The user must press Send. Never include sensitive draft text on a shared canvas.', {
+        documentId: { type: 'integer', minimum: 1 }, text,
+    }, ['documentId', 'text']),
+    Approval: component('Approval', 'Approve or reject one real pending action. Use the actionId from approval_request or an existing pending action. The server supplies the question and details.', {
+        actionId: text,
+    }, ['actionId']),
+    DataSource: component('DataSource', 'Refresh a canvas document query every minute and on demand. Set name to a simple identifier, e.g. tracks. Bind to /tracks/ids, /tracks/rows (id, title) or /tracks/count. Reserve this key for the source.', {
+        name: { type: 'string' }, query: { type: 'string' }, limit: limitProperty('documents', 20),
+    }, ['name']),
     DataTable: {
         type: 'object',
         description: 'A table of rows the agent provides, e.g. a summary it worked out. Each row is an object; columns pick and label its fields. A row whose documentKey field holds a document id opens that document when tapped.',
@@ -139,7 +178,8 @@ const GUIDE_TEXT = [
     'Components form a flat list. Exactly one has id "root". A component names its children by id ("child": "title", "children": ["a", "b"]); children are never nested inline. Ids are letters, digits and _, not starting with a digit.',
     'Properties typed DynamicString, DynamicNumber, DynamicBoolean, DynamicStringList or DynamicValue take a literal, a data binding {"@path": "/project/name"} (JSON Pointer into dataModel) or a function call {"@call": "formatDate", "args": {"value": {"@path": "/due"}, "format": "d MMM"}}.',
     'Repeat a template over a list: "children": {"path": "/threads", "componentId": "threadRow"}; inside the template, relative paths ({"@path": "subject"}) read the current item.',
-    'A Button needs an action. Only {"functionCall": {"@call": "openUrl", "args": {"url": "https://..."}}} does something on a canvas today; event actions reach no agent yet.',
+    'On public shares, surfaces containing Approval, EmailReply or McpApp are private. Put public charts in a separate widget.',
+    'Use Approval, EmailReply and MediaPlayer for user actions. A Button needs an action. Only {"functionCall": {"@call": "openUrl", "args": {"url": "https://..."}}} does something on a canvas today; event actions reach no agent yet.',
     'To change only the data, call canvas_widget_update with config.dataModel; the components stay. Sending config.components replaces the whole component list.',
 ].join('\n');
 
@@ -203,6 +243,15 @@ const isBinding = value => value !== null && typeof value === 'object' && !Array
 function literalProblem(value, schema) {
     if (isBinding(value) || refName(schema)) return null;
     if (schema.enum && !schema.enum.includes(value)) return `must be one of: ${schema.enum.join(', ')}`;
+    if (schema.type === 'integer' && !Number.isSafeInteger(value)) return 'must be an integer';
+    if (schema.minimum !== undefined && value < schema.minimum) return `must be at least ${schema.minimum}`;
+    if (schema.maximum !== undefined && value > schema.maximum) return `must be at most ${schema.maximum}`;
+    if (schema.oneOf) {
+        const array = schema.oneOf.find(option => option.type === 'array');
+        if (array && array.items?.type === 'integer' && (!Array.isArray(value) || value.length > array.maxItems || value.some(id => !Number.isSafeInteger(id) || id < 1))) {
+            return `needs up to ${array.maxItems} positive document ids or a binding`;
+        }
+    }
     if (schema.type === 'array' && !Array.isArray(value)) return 'must be an array';
     if (schema.type === 'array' && schema.minItems && value.length < schema.minItems) return `needs at least ${schema.minItems} item${schema.minItems === 1 ? '' : 's'}`;
     if (schema.type === 'array' && schema.maxItems && value.length > schema.maxItems) return `takes at most ${schema.maxItems} items`;
@@ -243,6 +292,13 @@ export function a2uiProblems(config = {}) {
         ids.add(id);
         const def = typeof name === 'string' && Object.hasOwn(COMPONENTS, name) ? COMPONENTS[name] : null;
         if (!def) { problems.push(`${at} (${id}): "${name}" is not a component. Use one of: ${A2UI_COMPONENT_NAMES.join(', ')}`); continue; }
+        if (name === 'DataSource' && (typeof component.name !== 'string' || !ID_PATTERN.test(component.name || '') || Object.hasOwn(Object.prototype, component.name))) problems.push(`${at}: DataSource.name must be a simple identifier`);
+        if (name === 'Chart' && !isBinding(component.points) && component.points !== undefined &&
+            (!Array.isArray(component.points) || component.points.length > 1000 || component.points.some(p => typeof p?.label !== 'string' || !Number.isFinite(p.value)))) {
+            problems.push(`${at}: Chart.points needs up to 1000 {label: string, value: number} entries or a data binding`);
+        }
+        if (name === 'Chart' && ['graph', 'heatmap'].includes(component.kind) && Array.isArray(component.points) &&
+            component.points.some(p => typeof p?.group !== 'string' || !p.group)) problems.push(`${at}: each ${component.kind} point needs a group`);
         for (const key of Object.keys(component)) {
             if (COMMON_FIELDS.has(key)) continue;
             if (!Object.hasOwn(def.properties, key)) { problems.push(`${at} (${id}): ${name} has no property "${key}". It takes: ${Object.keys(def.properties).filter(prop => prop !== 'component').join(', ')}`); continue; }

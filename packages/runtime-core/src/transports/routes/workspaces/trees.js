@@ -48,7 +48,7 @@ export default async function workspaceTreesRoutes(fastify) {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'tree_create',
-      description: 'Create an additional tree in a workspace. Type "context" makes a tree of shared layers where a path selects the intersection of its segments; "directory" makes filesystem-like folders with exact membership. Set projectFrom to a directory path to populate a new context tree once with that folder and its descendants. Use / for all folders. To add a folder or context path to an existing tree use path_create.',
+      description: 'Create an additional tree in a workspace. Type "context" makes a tree of shared layers where a path selects the intersection of its segments; "directory" makes filesystem-like folders with exact membership. Set projectFrom to a directory path to keep a new context tree in sync with that folder and its descendants, one way from folders to context. Set follow to false for a snapshot. Use / for all folders. To add a folder or context path to an existing tree use path_create.',
       args: { ...arg.workspace, name: { description: 'Name of the new tree.' } },
     } },
     schema: {
@@ -58,7 +58,8 @@ export default async function workspaceTreesRoutes(fastify) {
         properties: {
           name: { type: 'string' },
           type: { type: 'string', enum: ['context', 'directory'] },
-          projectFrom: { type: 'string', pattern: '^/', description: 'For a context tree only. Copy the folder structure and link existing documents once, starting at this path in the directory tree.' },
+          projectFrom: { type: 'string', pattern: '^/', description: 'For a context tree only. Follow this directory path and its descendants.' },
+          follow: { type: 'boolean', description: 'With projectFrom, follow changes by default. False makes a one-time snapshot.' },
         },
       },
     },
@@ -66,7 +67,7 @@ export default async function workspaceTreesRoutes(fastify) {
     try {
       const workspace = await getWorkspaceInstance(request, reply);
       if (!workspace) return reply;
-      const tree = await workspace.createTree(request.body.name, request.body.type, { projectFrom: request.body.projectFrom });
+      const tree = await workspace.createTree(request.body.name, request.body.type, { projectFrom: request.body.projectFrom, follow: request.body.follow });
       const responseObject = new ResponseObject().created(tree, 'Tree created successfully');
       return reply.code(responseObject.statusCode).send(responseObject.getResponse());
     } catch (error) {
