@@ -69,6 +69,11 @@ only changed top-level keys to the running surface. Leave keys owned by
 and refreshes every minute while visible. Weather sends its coordinates to
 Open-Meteo and refreshes every 15 minutes. Maps request OpenStreetMap tiles.
 
+Use `Drawing` with a saved drawing document ID. Read the saved scene using
+`document_get`. While the editor is open, `drawing_suggest` broadcasts a batch
+of editable shapes. The latest batch replaces any pending suggestion. The
+user can insert or dismiss it and chooses when to save.
+
 Use `approval_request` with a workspace, title, optional summary and optional
 `ttlMinutes` (default 1440). Put its returned `actionId` in an `Approval`
 component. Read the stored answer with `approval_get`. Only a signed-in user

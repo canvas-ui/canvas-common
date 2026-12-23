@@ -1,6 +1,6 @@
 {
   "name": "@augmentd-labs/canvas-runtime-core",
-  "version": "0.3.134",
+  "version": "0.3.136",
   "description": "Generated production Canvas workspace runtime",
   "type": "module",
   "license": "AGPL-3.0-or-later",
@@ -16,9 +16,9 @@
     "NOTICE"
   ],
   "dependencies": {
-    "@augmentd-labs/canvas-protocol": "^0.6.3",
+    "@augmentd-labs/canvas-protocol": "^0.6.4",
     "@augmentd-labs/canvas-synapsd": "github:canvas-ui/canvas-synapsd#main",
-    "@augmentd-labs/canvas-web": "^2.30.32",
+    "@augmentd-labs/canvas-web": "^2.31.0",
     "@fastify/error": "^3.4.1",
     "@fastify/jwt": "^10.2.10",
     "@fastify/static": "^11.0.0",

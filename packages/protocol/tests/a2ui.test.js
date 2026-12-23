@@ -60,6 +60,7 @@ test('interactive surfaces, chart data and action targets', () => {
     const check = component => widgetProblems('a2ui', { components: [{ id: 'root', ...component }] });
     for (const component of [
         { component: 'Approval', actionId: 'pa_123' },
+        { component: 'Drawing', documentId: 7 },
         { component: 'EmailReply', documentId: 5, text: 'Ready' },
         { component: 'Chart', kind: 'bar', points: [{ label: 'May', value: 10 }] },
         { component: 'MediaPlayer', documentIds: { '@path': '/music/ids' } },

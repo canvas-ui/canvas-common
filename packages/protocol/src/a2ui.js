@@ -42,6 +42,7 @@ const dynamic = { $ref: 'common_types.json#/$defs/DynamicValue' };
 const text = { $ref: 'common_types.json#/$defs/DynamicString' };
 const coordinates = { latitude: { type: 'number', minimum: -90, maximum: 90 }, longitude: { type: 'number', minimum: -180, maximum: 180 } };
 const CANVAS_COMPONENTS = {
+    Drawing: component('Drawing', 'Open a saved Canvas drawing for editing. While the editor is open use drawing_suggest with the same documentId to offer editable shapes.', { documentId: { type: 'integer', minimum: 1 } }, ['documentId']),
     McpApp: component('McpApp', 'Open a self-contained MCP Apps HTML resource stored as a workspace document. Pass a JSON object as input. The app receives tool input only, with no tool access. Use native Canvas components for privileged actions.', {
         documentId: { type: 'integer', minimum: 1 }, input: dynamic,
     }, ['documentId']),

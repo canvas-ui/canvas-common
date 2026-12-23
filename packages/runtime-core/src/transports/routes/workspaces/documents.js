@@ -2,6 +2,7 @@
 
 import ResponseObject from '../../ResponseObject.js';
 import * as arg from '../../mcp/args.js';
+import { requireWorkspaceWrite } from '../../middleware/workspace-acl.js';
 import Ajv from 'ajv';
 import { calendarFilters } from '../../document-dates.js';
 import { binaryLimit } from '../../mcp/binary.js';
@@ -1057,6 +1058,49 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     }
   });
 
+  // The editor owns the unsaved scene, undo history, checksum and PNG export.
+  // Suggestions are transient, like a collaborator pointing at the canvas.
+  const coordinate = { type: 'number', minimum: -100000, maximum: 100000 };
+  const extent = { type: 'number', minimum: -4000, maximum: 4000 };
+  fastify.post('/:docId/drawing/suggestions', {
+    onRequest: [fastify.authenticateClient, requireWorkspaceWrite()],
+    config: { mcp: {
+      name: 'drawing_suggest',
+      description: 'Send editable Excalidraw shapes to open editors of a saved Canvas drawing. Read document_get data.scene for saved coordinates. Unsaved strokes are private. The user inserts or dismisses the batch and saves. No delivery when closed, no automatic save. Send one batch at a time.',
+      args: { ...arg.workspace, ...arg.document },
+    } },
+    schema: {
+      params: { type: 'object', required: ['id', 'docId'], properties: { id: { type: 'string' }, docId: { type: 'integer', minimum: 1 } } },
+      body: { type: 'object', required: ['shapes'], additionalProperties: false, properties: {
+        shapes: { type: 'array', minItems: 1, maxItems: 50,
+          description: 'Scene pixels. Boxes default to 160 by 80 with optional text label. Text needs text. For arrows and lines width and height are signed offsets to the endpoint.',
+          items: { type: 'object', additionalProperties: false, required: ['type', 'x', 'y'], properties: {
+            type: { type: 'string', enum: ['rectangle', 'ellipse', 'diamond', 'text', 'arrow', 'line'] },
+            x: coordinate, y: coordinate, width: extent, height: extent,
+            text: { type: 'string', minLength: 1, maxLength: 500 },
+            strokeColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' },
+          } },
+        },
+      } },
+    },
+  }, async (request, reply) => {
+    const { workspace, body: { shapes }, params: { docId } } = request;
+    const drawing = await workspace.get(docId);
+    if (drawing?.schema !== 'data/schema/drawing') {
+      return reply.code(404).send(new ResponseObject().notFound('Use the documentId of a saved data/schema/drawing document').getResponse());
+    }
+    for (const [i, shape] of shapes.entries()) {
+      const { type, width = 160, height = 80 } = shape;
+      const invalid = type === 'text' ? !shape.text?.trim()
+        : ['arrow', 'line'].includes(type) ? !width && !height : width <= 0 || height <= 0;
+      if (invalid) return reply.code(400).send(new ResponseObject().badRequest(
+        `shapes[${i}] needs nonempty text for text, positive dimensions for boxes or a nonzero offset for lines and arrows`,
+      ).getResponse());
+    }
+    workspace.emit('drawing.suggested', { workspaceId: workspace.id, workspaceName: workspace.name, documentId: docId, shapes });
+    return new ResponseObject().success({ documentId: docId, count: shapes.length, saved: false }, 'Broadcast to open editors. Delivery and insertion are not confirmed.').getResponse();
+  });
+
   // ── Get document by ID (by-id route) ────────────────────────────────────
 
   fastify.get('/by-id/:docId', {
@@ -1725,7 +1769,7 @@ export default async function workspaceDocumentRoutes(fastify, _options) {
     onRequest: [fastify.authenticate],
     config: { mcp: {
       name: 'document_get',
-      description: 'Read one document by id including documentId on linked email attachments: schema, data, features, metadata and storage locations. Notes, links, tasks, contacts and other structured documents carry their whole content in data, so this is how you read them. For the bytes of a stored file or the body of an e-mail use document_content_get.',
+      description: 'Read one document by id including documentId on linked email attachments: schema, data, features, metadata and storage locations. For a drawing, data.scene is saved Excalidraw JSON. Use drawing_suggest for editable additions. Notes, links, tasks, contacts and other structured documents carry their whole content in data, so this is how you read them. For the bytes of a stored file or the body of an e-mail use document_content_get.',
       args: { ...arg.workspace, ...arg.document },
       only: [],
     } },
